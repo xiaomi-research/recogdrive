@@ -11,6 +11,7 @@ if [[ -z "${PHYSICALAI_ROOT}" ]]; then
 fi
 
 export MODEL_FAMILY="${MODEL_FAMILY:-internvl3}"
+export CACHE_HIDDEN_STATE="${CACHE_HIDDEN_STATE:-False}"
 export TRAINING_TARGET="${TRAINING_TARGET:-waypoint}"
 export TRAIN_STAGE=il
 export SAMPLING_METHOD="${SAMPLING_METHOD:-ddim}"

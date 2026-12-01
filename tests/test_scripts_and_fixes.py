@@ -534,6 +534,22 @@ def test_short_il_auto_selects_step_lr_schedule_and_unidrive_qwen_defaults_muon(
     assert cfg_100.agent.lr_schedule == "main"
     assert cfg_100.trainer.params.max_epochs == 100
 
+    # Standalone PhysicalAI 5 s launcher must default CACHE_HIDDEN_STATE=False so it does not reject 5 s horizon.
+    argv_pai, _, env_pai = _capture_launcher(
+        tmp_path,
+        "train/run_recogdrive_physicalai_il.sh",
+        env_overrides={
+            "PHYSICALAI_ROOT": "/cache/physicalai", "PAI_VIEWS": "multi",
+            "MODEL_FAMILY": "qwenvl3", "MAX_EPOCHS": "30", "TRAIN_TEST_SPLIT": "mini",
+        },
+    )
+    idx = next(i for i, a in enumerate(argv_pai) if a.endswith("run_recogdrive_train.py"))
+    cfg_pai = _compose("1.1", "training", "default_training", argv_pai[idx + 1 :], env_pai)
+    assert cfg_pai.agent.cache_hidden_state is False
+    assert cfg_pai.agent.trajectory_sampling.time_horizon == 5
+    assert cfg_pai.agent.cam_type == "multi"
+    assert cfg_pai.agent.lr_schedule == "step"
+
 
 def test_five_second_waypoint_norm_bounds_and_action_norm_cli(tmp_path):
     torch = pytest.importorskip("torch")
