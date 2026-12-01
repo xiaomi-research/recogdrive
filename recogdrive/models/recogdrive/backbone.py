@@ -158,7 +158,8 @@ class RecogDriveBackbone(nn.Module):
                  max_length: int = 2800,
                  planning_horizon_s: float = 4.0,
                  planning_interval_s: float = 0.5,
-                 qwen_max_input_tokens: Optional[int] = None):
+                 qwen_max_input_tokens: Optional[int] = None,
+                 use_flex_attention: bool = True):
         """
         Initializes and loads the specified model and its preprocessor/tokenizer.
 
@@ -179,6 +180,7 @@ class RecogDriveBackbone(nn.Module):
         if qwen_max_input_tokens is not None and (type(qwen_max_input_tokens) is not int or qwen_max_input_tokens < 1):
             raise ValueError("qwen_max_input_tokens must be a positive integer or null")
         self.qwen_max_input_tokens = qwen_max_input_tokens
+        self.use_flex_attention = bool(use_flex_attention)
 
         print(f"Initializing backbone of type: '{self.model_type}' from path: '{checkpoint_path}'")
 
@@ -235,7 +237,7 @@ class RecogDriveBackbone(nn.Module):
         language_model = getattr(self.model, "language_model", None)
         if language_model is not None and hasattr(language_model, "set_attn_implementation"):
             candidates = ("sdpa",)
-            if on_cuda:
+            if on_cuda and self.use_flex_attention and os.environ.get("TORCH_COMPILE_DISABLE") != "1":
                 try:
                     from transformers import AttentionInterface, AttentionMaskInterface
                     from transformers.integrations.flex_attention import flex_attention_forward

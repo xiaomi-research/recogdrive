@@ -9,9 +9,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 import hydra
-from omegaconf import DictConfig
-
-from recogdrive.train import Trainer
+from omegaconf import DictConfig, OmegaConf
 
 CONFIG_PATH = "config/training"
 CONFIG_NAME = "default_training"
@@ -19,6 +17,14 @@ CONFIG_NAME = "default_training"
 
 @hydra.main(config_path=CONFIG_PATH, config_name=CONFIG_NAME, version_base=None)
 def main(cfg: DictConfig) -> None:
+    if OmegaConf.select(cfg, "preflight.enabled"):
+        from recogdrive.navsim_preflight import run_preflight
+
+        splits = ["train"] if cfg.skip_validation else ["train", "val"]
+        return run_preflight(cfg, splits, OmegaConf.select(cfg, "agent.checkpoint_path"))
+
+    from recogdrive.train import Trainer
+
     Trainer(cfg).fit()
 
 

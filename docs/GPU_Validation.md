@@ -1,5 +1,7 @@
 # GPU 验证记录（2026-10-03）
 
+> 本页为历史 GPU 证据。2026-10-23 的 DiT、backbone 与 Trainer 已有改动，不能沿用本页判定当前 GPU 已通过；当前范围及后续步骤见 [最新分层验收](Framework_Acceptance_20261025.md)。
+
 本页记录 2027 服务器上的 planner 数值/耗时对照，以及真实 Qwen3-VL 训练框架 smoke。环境为 Python 3.9.25、PyTorch 2.6.0+cu124、CUDA 12.4、RTX 3090。对照基线固定为 `main / d54404796de7a44ca418b96057e3f8c3de3e8c0d`。结果用于确认本轮改造的数值和运行路径，不代表全量训练或官方 benchmark 成绩。
 
 ## Planner 对照

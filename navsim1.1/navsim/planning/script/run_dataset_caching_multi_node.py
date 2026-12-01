@@ -37,6 +37,9 @@ def cache_features(args: List[Dict[str, Union[List[str], DictConfig]]]) -> List[
     node_id = int(os.environ.get("NODE_RANK", 0))
     thread_id = str(uuid.uuid4())
 
+    if not args:
+        return []
+
     log_names = [a["log_file"] for a in args]
     tokens = [t for a in args for t in a["tokens"]]
     cfg: DictConfig = args[0]["cfg"]
@@ -134,8 +137,7 @@ def main(cfg: DictConfig) -> None:
     logger.info("Global Seed set to 0")
     pl.seed_everything(0)
 
-    logger.info("Building Worker")
-    worker: WorkerPool = instantiate(cfg.worker)
+    # Distributed caching shards work via torch.distributed + InferenceSampler; no Ray worker pool is used.
 
     logger.info("Building SceneLoader")
     scene_filter: SceneFilter = instantiate(cfg.train_test_split.scene_filter)
@@ -155,21 +157,23 @@ def main(cfg: DictConfig) -> None:
 
     tokens_to_evaluate = broadcast_object(tokens_to_evaluate, device=device, src=0)
 
-    sampler = InferenceSampler(len(tokens_to_evaluate))
-
     data_points = []
-    for idx in sampler:
-        token = tokens_to_evaluate[idx]
-        log_file = scene_loader.token_to_log_file[token]  
-        data_points.append({
-            "cfg": cfg,
-            "log_file": log_file,
-            "tokens": [token], 
-        })
-
+    if tokens_to_evaluate:
+        sampler = InferenceSampler(len(tokens_to_evaluate))
+        for idx in sampler:
+            token = tokens_to_evaluate[idx]
+            log_file = scene_loader.token_to_log_file[token]
+            data_points.append({
+                "cfg": cfg,
+                "log_file": log_file,
+                "tokens": [token],
+            })
 
     _ = cache_features(data_points)
     logger.info(f"Finished caching {len(scene_loader)} scenarios for training/validation dataset")
+    if dist.is_initialized():
+        dist.barrier()
+        dist.destroy_process_group()
 
 
 if __name__ == "__main__":

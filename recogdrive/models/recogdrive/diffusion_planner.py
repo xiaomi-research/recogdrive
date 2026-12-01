@@ -330,8 +330,12 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             state_dict = torch.load(cfg.reference_policy_checkpoint, map_location="cpu")["state_dict"]
             model_dict = self.state_dict()
             filtered_ckpt = {}
+            skipped_backbone = 0
             for k, v in state_dict.items():
                 kk = k[len("agent."):] if k.startswith("agent.") else k
+                if kk.startswith("backbone."):
+                    skipped_backbone += 1
+                    continue
                 if kk.startswith("action_head."):
                     k2 = kk[len("action_head."):]
                 else:
@@ -339,7 +343,10 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                 if k2 in model_dict and v.shape == model_dict[k2].shape:
                     filtered_ckpt[k2] = v
                 else:
-                    print(f"Skip loading '{k}' → '{k2}' (checkpoint shape {tuple(v.shape)} vs model shape {tuple(model_dict.get(k2, v).shape)})")
+                    expected = tuple(model_dict[k2].shape) if k2 in model_dict else "missing"
+                    print(f"Skip loading '{k}' → '{k2}' (checkpoint shape {tuple(v.shape)} vs model shape {expected})")
+            if skipped_backbone:
+                print(f"Skipped {skipped_backbone} backbone tensors while loading planner reference policy.")
             # exported checkpoints hold the trainable weights only; frozen ones (eta) keep their configured values
             missing = self.load_state_dict(filtered_ckpt, strict=False).missing_keys
             trainable = {name for name, p in self.named_parameters() if p.requires_grad}

@@ -9,7 +9,7 @@ export PYTHONPATH="${NAVSIM_DEVKIT_ROOT}:${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH
 
 # Two-stage navhard EPDMS (synthetic stage-two + endpoint-weighted product).
 TRAIN_TEST_SPLIT="${TRAIN_TEST_SPLIT:-navhard_two_stage}"
-CACHE_PATH="${CACHE_PATH:-${NAVSIM_EXP_ROOT:?set CACHE_PATH or NAVSIM_EXP_ROOT}/metric_cache}"
+CACHE_PATH="${CACHE_PATH:-${METRIC_CACHE_PATH:-${NAVSIM_EXP_ROOT:?set CACHE_PATH, METRIC_CACHE_PATH, or NAVSIM_EXP_ROOT}/metric_cache}}"
 if [[ -n "${TRAINING_CONFIG:-}" ]]; then
   : "${CHECKPOINT:?set CHECKPOINT to the trained weights}"
   : "${OUTPUT_DIR:?set OUTPUT_DIR to a fresh evaluation directory}"
@@ -21,6 +21,7 @@ CHECKPOINT="${CHECKPOINT:-/path/to/recogdrive.ckpt}"
 VLM_PATH="${VLM_PATH:-/path/to/internvl3_pretrain_model}"
 
 exec python "${NAVSIM_DEVKIT_ROOT}/navsim/planning/script/run_pdm_score.py" \
+  worker="${WORKER:-sequential}" \
   train_test_split="${TRAIN_TEST_SPLIT}" \
   agent=recogdrive_agent \
   agent.checkpoint_path="${CHECKPOINT}" \

@@ -20,6 +20,7 @@ def main(argv=None) -> int:
     for name in ("training-config", "checkpoint", "metric-cache", "output-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--split", default="navhard_two_stage")
+    parser.add_argument("--nproc", type=int, default=None)
     parser.add_argument("overrides", nargs="*")
     args = parser.parse_args(argv)
 
@@ -39,9 +40,14 @@ def main(argv=None) -> int:
     if not OmegaConf.is_dict(OmegaConf.select(cfg, "agent")):
         parser.error("--training-config must contain the saved Hydra agent configuration")
 
-    section = OmegaConf.create({
+    section_data = {
         "split": args.split, "metric_cache_path": str(metric_cache), "overrides": args.overrides,
-    })
+    }
+    if args.nproc is not None:
+        if args.nproc < 1:
+            parser.error("--nproc must be a positive integer")
+        section_data["nproc"] = args.nproc
+    section = OmegaConf.create(section_data)
     evaluator = NavsimEvaluator(cfg, section, output)
     try:
         evaluator.submit(checkpoint, "standalone")

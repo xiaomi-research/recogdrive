@@ -15,7 +15,7 @@ import pickle
 import io
 import hydra
 from hydra.utils import instantiate
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 import pandas as pd
 
 from nuplan.planning.script.builders.logging_builder import build_logger
@@ -68,6 +68,9 @@ def run_pdm_score(args: List[Dict[str, Union[List[str], DictConfig]]]) -> List[D
     node_id = int(os.environ.get("NODE_RANK", 0))
     thread_id = str(uuid.uuid4())
     logger.info(f"Starting worker in thread_id={thread_id}, node_id={node_id}")
+
+    if not args:
+        return pickle.dumps([])
 
     log_names = [a["log_file"] for a in args]
     tokens = [t for a in args for t in a["tokens"]]
@@ -158,12 +161,32 @@ def broadcast_object(obj: Any, device: torch.device, src: int = 0) -> Any:
     return obj
 
 
+def deserialize_gathered_results(
+    gathered_results: List[torch.Tensor],
+    size_list: List[torch.Tensor],
+) -> List[Dict[str, Any]]:
+    """Slice each rank's padded byte tensor to its own serialized length before unpickling."""
+    final_results: List[Dict[str, Any]] = []
+    for gathered_tensor, rank_size in zip(gathered_results, size_list):
+        rank_bytes = int(rank_size.item()) if torch.is_tensor(rank_size) else int(rank_size)
+        if rank_bytes <= 0:
+            continue
+        serialized_data = gathered_tensor[:rank_bytes].cpu().numpy().tobytes()
+        final_results.extend(pickle.loads(serialized_data))
+    return final_results
+
+
 @hydra.main(config_path=CONFIG_PATH, config_name=CONFIG_NAME, version_base=None)
 def main(cfg: DictConfig) -> None:
     """
     Main entrypoint for running PDMS evaluation.
     :param cfg: omegaconf dictionary
     """
+    if OmegaConf.select(cfg, "preflight.enabled"):
+        from recogdrive.navsim_preflight import run_preflight
+
+        return run_preflight(cfg, ["test"], OmegaConf.select(cfg, "agent.checkpoint_path"), scoring=True)
+
     local_rank = int(os.getenv('LOCAL_RANK', 0))
     world_size = int(os.getenv('WORLD_SIZE', 1))
     rank = int(os.getenv('RANK', 0))
@@ -178,7 +201,7 @@ def main(cfg: DictConfig) -> None:
     device = torch.device(f'cuda:{local_rank}')
 
     build_logger(cfg)
-    worker = build_worker(cfg)
+    # Distributed scoring shards work via torch.distributed + InferenceSampler; no Ray worker pool is used.
 
 
     scene_loader = SceneLoader(
@@ -205,17 +228,17 @@ def main(cfg: DictConfig) -> None:
 
     logger.info("Starting pdm scoring of %s scenarios...", str(len(tokens_to_evaluate)))
 
-    sampler = InferenceSampler(len(tokens_to_evaluate))
-
     data_points = []
-    for idx in sampler:
-        token = tokens_to_evaluate[idx]
-        log_file = scene_loader.token_to_log_file[token] 
-        data_points.append({
-            "cfg": cfg,
-            "log_file": log_file,
-            "tokens": [token],
-        })
+    if tokens_to_evaluate:
+        sampler = InferenceSampler(len(tokens_to_evaluate))
+        for idx in sampler:
+            token = tokens_to_evaluate[idx]
+            log_file = scene_loader.token_to_log_file[token]
+            data_points.append({
+                "cfg": cfg,
+                "log_file": log_file,
+                "tokens": [token],
+            })
 
     serialized_score_rows = run_pdm_score(data_points)
 
@@ -225,13 +248,13 @@ def main(cfg: DictConfig) -> None:
     serialized_tensor = torch.ByteTensor(list(serialized_score_rows)).to(device)
 
     local_size = len(serialized_tensor)
-    size_list = [torch.tensor(local_size).to(device) for _ in range(dist.get_world_size())]
-    dist.all_gather(size_list, torch.tensor(local_size).to(device))
+    size_list = [torch.tensor(local_size, dtype=torch.long, device=device) for _ in range(dist.get_world_size())]
+    dist.all_gather(size_list, torch.tensor(local_size, dtype=torch.long, device=device))
 
-    max_size = max(size_list).item() 
+    max_size = max(int(s.item()) for s in size_list)
 
     if local_size < max_size:
-        padded_tensor = torch.cat([serialized_tensor, torch.zeros(max_size - local_size, dtype=torch.uint8).to(device)])
+        padded_tensor = torch.cat([serialized_tensor, torch.zeros(max_size - local_size, dtype=torch.uint8, device=device)])
     else:
         padded_tensor = serialized_tensor
 
@@ -239,45 +262,47 @@ def main(cfg: DictConfig) -> None:
     dist.all_gather(gathered_results, padded_tensor)
 
     if dist.get_rank() == 0:
-        final_results = []
-        for gathered_tensor in gathered_results:
-            gathered_tensor = gathered_tensor[:local_size]  
-            serialized_data = gathered_tensor.cpu().numpy().tobytes()
-            final_results.extend(pickle.loads(serialized_data))  # 
-    
-        pdm_score_df = pd.DataFrame(final_results)
-
-        num_sucessful_scenarios = pdm_score_df["valid"].sum()
-        num_failed_scenarios = len(pdm_score_df) - num_sucessful_scenarios
+        final_results = deserialize_gathered_results(gathered_results, size_list)
 
         save_path = Path(cfg.output_dir)
         timestamp = datetime.now().strftime("%Y.%m.%d.%H.%M.%S")
         csv_path = save_path / f"{timestamp}.csv"
 
-        if num_sucessful_scenarios == 0:
-            pdm_score_df.to_csv(csv_path)
-            logger.error(
-                f"All {len(pdm_score_df)} scenarios failed; no averages computed. Rows: {csv_path}"
-            )
-            return
+        if not final_results:
+            logger.error("No scenarios were scored; check train_test_split and metric_cache_path.")
+        else:
+            pdm_score_df = pd.DataFrame(final_results)
 
-        average_row = pdm_score_df.drop(columns=["token", "valid",'rank']).mean(skipna=True)
-        average_row["token"] = "average"
-        average_row["valid"] = pdm_score_df["valid"].all()
-        average_row["rank"] = "0"
-        pdm_score_df.loc[len(pdm_score_df)] = average_row
+            num_sucessful_scenarios = pdm_score_df["valid"].sum()
+            num_failed_scenarios = len(pdm_score_df) - num_sucessful_scenarios
 
-        pdm_score_df.to_csv(csv_path)
+            if num_sucessful_scenarios == 0:
+                pdm_score_df.to_csv(csv_path)
+                logger.error(
+                    f"All {len(pdm_score_df)} scenarios failed; no averages computed. Rows: {csv_path}"
+                )
+            else:
+                average_row = pdm_score_df.drop(columns=["token", "valid",'rank']).mean(skipna=True)
+                average_row["token"] = "average"
+                average_row["valid"] = pdm_score_df["valid"].all()
+                average_row["rank"] = "0"
+                pdm_score_df.loc[len(pdm_score_df)] = average_row
 
-        logger.info(
-            f"""
+                pdm_score_df.to_csv(csv_path)
+
+                logger.info(
+                    f"""
             Finished running evaluation.
                 Number of successful scenarios: {num_sucessful_scenarios}.
                 Number of failed scenarios: {num_failed_scenarios}.
                 Final average score of valid results: {pdm_score_df['score'].mean()}.
                 Results are stored in: {csv_path}.
             """
-        )
+                )
+
+    if dist.is_initialized():
+        dist.barrier()
+        dist.destroy_process_group()
 
 
 if __name__ == "__main__":

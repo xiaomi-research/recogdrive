@@ -49,7 +49,10 @@ class ReCogDriveFeatureBuilder(AbstractFeatureBuilder):
         self.backbone = None
         self.cache_mode = cache_mode
         self.multi_view = multi_view
+        self.device = device
         self.model_type = model_type.lower() if model_type else None
+        if self.cache_hidden_state and self.multi_view:
+            raise ValueError("Hidden-state caches only support single-view inputs; set cache_hidden_state=False for multi-view.")
 
         if self.cache_hidden_state and self.cache_mode:
             if not model_type or not checkpoint_path:
@@ -57,7 +60,8 @@ class ReCogDriveFeatureBuilder(AbstractFeatureBuilder):
             self.backbone = RecogDriveBackbone(
                 model_type=model_type,
                 checkpoint_path=checkpoint_path,
-                device=device
+                device=device,
+                use_flex_attention=False,
             )
 
     def get_unique_name(self) -> str:
@@ -119,7 +123,7 @@ class ReCogDriveFeatureBuilder(AbstractFeatureBuilder):
             questions = [f"{prompt}{output_requirements}"]
 
             if isinstance(pixel_values_cat, torch.Tensor):
-                pixel_values_cat = pixel_values_cat.cuda()
+                pixel_values_cat = pixel_values_cat.to(self.device)
             last_hidden_state = self.backbone(pixel_values_cat, questions, num_patches_list=num_patches_list)
 
             return {

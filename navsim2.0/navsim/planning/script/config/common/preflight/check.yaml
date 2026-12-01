@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - override /hydra/job_logging: stdout
+
+preflight:
+  enabled: true
+  cache_config: null
+  checkpoint_config: null
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null

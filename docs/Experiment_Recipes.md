@@ -99,11 +99,25 @@ bash scripts/train/run_recogdrive_physicalai_il.sh "${LORA128[@]}" "${QWEN_INPUT
 
 For Exp1/2 RL use `FROZEN`, the front cache, and that experiment's sampler. For Exp3 RL use `LORA128` with the front cache. In each case supply the corresponding IL checkpoint and a distinct experiment name and log. Plan the RL batch size separately from the single-card IL check.
 
-For NAVSIM 2.0 one-stage scoring, use `scripts/evaluation/run_recogdrive_agent_epdms_navsim20.sh` with a matching 2.0 metric cache. Include at least two adjacent frames from the same log, with the requested camera files for both frames, so the evaluator can calculate extended comfort.
+For NAVSIM 1.1 PDMS or NAVSIM 2.0 one-stage EPDMS scoring, pass `TRAINING_CONFIG=/path/to/run/code/hydra/config.yaml CHECKPOINT=/path/to/run/last.ckpt OUTPUT_DIR=/path/to/new_eval` to `scripts/evaluation/run_recogdrive_agent_pdm_score_evaluation_2b.sh` (1.1) or `scripts/evaluation/run_recogdrive_agent_epdms_navsim20.sh` (2.0) to inherit the exact trained model, camera, tile, LoRA and sampler settings. For 2.0 one-stage scoring, include at least two adjacent frames from the same log, with the requested camera files for both frames, so the evaluator can calculate extended comfort.
 
 Waymo and PhysicalAI use 5-second targets with online image encoding (`CACHE_HIDDEN_STATE=False`). Validate the action normalization against the 5-second trajectories and reuse it for training and evaluation. For Waymo, the paired multi-view IL and `WAYMO_DEV_RFS_RL=1` commands share the same model settings. RFS on the same official val used for RL is a development-set result. [Waymo IL and RL](Waymo_RL.md)
 
 Run HUGSIM with the matching saved Hydra config and trained checkpoint, the official simulator environment, and scene assets. [Closed-loop evaluation](Closedloop_Evaluation.md)
+
+## NAVSIM 2.0 Navhard: evaluate the selected trained checkpoint
+
+Use the saved Hydra config from the run that produced the checkpoint. The evaluator inherits the complete agent config, including the model family, cameras, patch budgets, LoRA, sampling method and action normalization. It switches off training-only modes and runs the official two-stage scorer.
+
+```bash
+TRAINING_CONFIG=/path/to/train/run/code/hydra/config.yaml \
+CHECKPOINT=/path/to/train/run/last.ckpt \
+CACHE_PATH=/path/to/navhard_two_stage_metric_cache \
+OUTPUT_DIR=/path/to/new/navhard_eval \
+bash scripts/evaluation/run_recogdrive_agent_epdms_navsim20_two_stage.sh
+```
+
+Use the NAVSIM 2.0 test logs, matching sensor blobs/maps and the two-stage metric cache. Inspect `standalone_result.json` and `eval/standalone/eval.log`; a failed scorer or missing official score is a non-zero launcher exit. Legacy runs without `TRAINING_CONFIG` still accept explicit Hydra arguments, but their defaults are single-view InternVL and DDIM.
 
 ## Cognitive VQA records and caches
 

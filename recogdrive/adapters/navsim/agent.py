@@ -210,6 +210,8 @@ class ReCogDriveAgent(AbstractAgent):
                 waymo_reward = WaymoRFSReward(grpo_reward_cache_path, grpo_reward_split, dev_rfs=grpo_waymo_dev_rfs)
             else:
                 waymo_reward = WaymoADEReward(grpo_reward_cache_path, grpo_reward_split)
+        if cache_hidden_state and self.cameras is not None:
+            raise ValueError("Hidden-state caches only support cam_type='single'; set cache_hidden_state=False for multi-view.")
         if cache_hidden_state and (trajectory_sampling.num_poses != 8 or trajectory_sampling.interval_length != 0.5):
             raise ValueError("Hidden-state caches use the 4 s prompt with eight 0.5 s poses. "
                              "Set cache_hidden_state=False for other horizons or intervals.")
@@ -265,6 +267,7 @@ class ReCogDriveAgent(AbstractAgent):
                 planning_horizon_s=trajectory_sampling.time_horizon,
                 planning_interval_s=trajectory_sampling.interval_length,
                 qwen_max_input_tokens=qwen_max_input_tokens,
+                use_flex_attention=self.vlm_trainable,
             )
             if lora_rank:
                 self.backbone.add_lora(lora_rank, lora_alpha, lora_dropout, lora_targets)
@@ -358,10 +361,16 @@ class ReCogDriveAgent(AbstractAgent):
             ckpt = torch.load(self.checkpoint_path, map_location="cpu")["state_dict"]
             model_dict = self.state_dict()
             filtered_ckpt = {}
+            ckpt_lora_keys = []
+            mismatched_lora = []
             for k, v in ckpt.items():
                 k2 = k[len("agent."):] if k.startswith("agent.") else k
+                if ".lora_" in k2:
+                    ckpt_lora_keys.append(k2)
                 if k2 in model_dict and v.shape == model_dict[k2].shape:
                     filtered_ckpt[k2] = v
+                elif ".lora_" in k2:
+                    mismatched_lora.append(k2)
             missing_planner = [
                 name for name, parameter in self.named_parameters()
                 if name.startswith("action_head.") and parameter.requires_grad and name not in filtered_ckpt
@@ -372,6 +381,18 @@ class ReCogDriveAgent(AbstractAgent):
                     f"({len(missing_planner)} tensors, including {missing_planner[:3]}). "
                     "Check dit_type, VLM size and trajectory sampling against the training config."
                 )
+            if ckpt_lora_keys:
+                missing_lora = [
+                    name for name in model_dict
+                    if ".lora_" in name and name not in filtered_ckpt
+                ]
+                if mismatched_lora or missing_lora:
+                    bad = mismatched_lora or missing_lora
+                    raise ValueError(
+                        f"Checkpoint {self.checkpoint_path} contains LoRA weights that do not match this agent "
+                        f"({len(mismatched_lora)} incompatible/unexpected, {len(missing_lora)} missing, including {bad[:3]}). "
+                        "Check agent.lora_rank, agent.lora_targets, and vlm_path against the training config."
+                    )
             self.load_state_dict(filtered_ckpt, strict=False)
             print(f"Loaded {len(filtered_ckpt)} of {len(ckpt)} checkpoint tensors from {self.checkpoint_path}")
 
@@ -604,7 +625,7 @@ class ReCogDriveAgent(AbstractAgent):
 
         with torch.no_grad():
             predictions = self.forward(batch)
-            poses = predictions["pred_traj"].float().cpu().squeeze(0)
+            poses = predictions["pred_traj"].float().cpu().squeeze(0).numpy()
 
         return Trajectory(poses, self._trajectory_sampling)
 

@@ -1,5 +1,7 @@
 # main 与 update-cache 的对照
 
+> 当前验收见 [2026-10-23 分层对照](Framework_Acceptance_20261023.md)。下文性能/GPU 结果属于各自历史源；DiT 的隐式 compile 已在新版本移除，旧 GPU 数值/耗时不能覆盖当前改动。当前默认 4s 提示另已与 pinned main 原始 Git blob 对齐。
+
 基线是 `main / d54404796de7a44ca418b96057e3f8c3de3e8c0d`；本轮从 `update-cache / 3743d7384bc6e066f509a734acecc4f4454878e0` 开始。下表描述收尾后的代码。功能接入与实际数据集成绩分开验收，完整运行方式见 [Refactor_Iteration](Refactor_Iteration.md)。
 
 | 部分 | main | 收尾后的 update-cache |

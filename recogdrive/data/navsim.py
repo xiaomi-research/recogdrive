@@ -17,7 +17,7 @@ def scene_loader(cfg, agent, scene_filter):
         kwargs = {"synthetic_scenes_path": Path(OmegaConf.select(cfg, "synthetic_scenes_path")),
                   "synthetic_sensor_path": Path(OmegaConf.select(cfg, "synthetic_sensor_path"))}
     return SceneLoader(
-        sensor_blobs_path=Path(cfg.sensor_blobs_path),
+        sensor_blobs_path=Path(getattr(cfg, "sensor_blobs_path", None) or cfg.original_sensor_path),
         data_path=Path(cfg.navsim_log_path),
         scene_filter=scene_filter,
         sensor_config=agent.get_sensor_config(),
@@ -26,19 +26,24 @@ def scene_loader(cfg, agent, scene_filter):
     )
 
 
-def navsim_scene(cfg, agent, split: str):
+def scene_filter_for_split(cfg, split: str):
     from hydra.utils import instantiate
 
+    scene_filter = instantiate(cfg.train_test_split.scene_filter)
+    if split != "test":
+        logs = cfg.train_logs if split == "train" else cfg.val_logs
+        if scene_filter.log_names is not None:
+            scene_filter.log_names = [name for name in scene_filter.log_names if name in logs]
+        else:
+            scene_filter.log_names = logs
+    return scene_filter
+
+
+def navsim_scene(cfg, agent, split: str):
     from navsim.planning.training.dataset import Dataset as SceneDataset
 
-    scene_filter = instantiate(cfg.train_test_split.scene_filter)
-    logs = cfg.train_logs if split == "train" else cfg.val_logs
-    if scene_filter.log_names is not None:
-        scene_filter.log_names = [name for name in scene_filter.log_names if name in logs]
-    else:
-        scene_filter.log_names = logs
     return SceneDataset(
-        scene_loader=scene_loader(cfg, agent, scene_filter),
+        scene_loader=scene_loader(cfg, agent, scene_filter_for_split(cfg, split)),
         feature_builders=agent.get_feature_builders(),
         target_builders=agent.get_target_builders(),
         cache_path=cfg.cache_path,
@@ -68,9 +73,7 @@ class AgentInputs(Dataset):
 
 def agent_inputs(cfg, agent) -> AgentInputs:
     """Every scene of cfg.train_test_split, as the agent sees it at test time."""
-    from hydra.utils import instantiate
-
-    return AgentInputs(scene_loader(cfg, agent, instantiate(cfg.train_test_split.scene_filter)),
+    return AgentInputs(scene_loader(cfg, agent, scene_filter_for_split(cfg, "test")),
                        agent.get_feature_builders())
 
 

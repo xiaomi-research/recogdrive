@@ -28,12 +28,19 @@ PHYSICALAI_ARGS=(
 # Multi-view training: set PAI_VIEWS=multi to use every mapped camera with the standard
 # front 960 / side 480 resolution; keep front-only by default to match single-view baselines.
 if [[ "${PAI_VIEWS:-single}" == "multi" ]]; then
-  PHYSICALAI_ARGS+=(
-    "agent.cam_type=multi"
-    "agent.front_short_side=${PAI_FRONT_SHORT_SIDE:-960}"
-    "agent.side_short_side=${PAI_SIDE_SHORT_SIDE:-480}"
-    "agent.vlm_max_length=8704"
-  )
+  PHYSICALAI_ARGS+=("agent.cam_type=multi")
+  if [[ "${MODEL_FAMILY}" == "qwenvl3" ]]; then
+    PHYSICALAI_ARGS+=(
+      "agent.qwen_image_short_sides=[${PAI_FRONT_SHORT_SIDE:-960},${PAI_SIDE_SHORT_SIDE:-480}]"
+      "agent.qwen_max_input_tokens=${PAI_VLM_MAX_LENGTH:-8704}"
+    )
+  else
+    PHYSICALAI_ARGS+=(
+      "agent.front_short_side=${PAI_FRONT_SHORT_SIDE:-960}"
+      "agent.side_short_side=${PAI_SIDE_SHORT_SIDE:-480}"
+      "agent.vlm_max_length=${PAI_VLM_MAX_LENGTH:-8704}"
+    )
+  fi
 fi
 
 bash "${SCRIPT_DIR}/run_recogdrive_train.sh" \

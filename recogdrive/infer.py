@@ -76,6 +76,17 @@ def load_agent(cfg, device):
 
 
 def run(cfg) -> None:
+    if OmegaConf.select(cfg, "preflight.enabled"):
+        from recogdrive.navsim_preflight import run_preflight
+
+        if OmegaConf.select(cfg, "infer.serve"):
+            raise ValueError("NAVSIM preflight checks open-loop inference inputs")
+        checkpoint = OmegaConf.select(cfg, "infer.checkpoint")
+        if not checkpoint:
+            raise ValueError("Set infer.checkpoint to check inference inputs")
+        split = str(OmegaConf.select(cfg, "infer.split") or "val")
+        return run_preflight(cfg, [split], checkpoint, loader=OmegaConf.select(cfg, "infer.data_loader"))
+
     from recogdrive.adapters import predict
     from recogdrive.data import LOADERS, dataset_of, import_plugins, loader_name, make_loader
     from recogdrive.data.registry import with_worker_transform

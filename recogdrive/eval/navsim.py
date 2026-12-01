@@ -80,6 +80,12 @@ class NavsimEvaluator(SubprocessEvaluator):
         (config_dir / "agent").mkdir(parents=True, exist_ok=True)
         OmegaConf.save(OmegaConf.create(agent), config_dir / "agent" / "trained_agent.yaml")
 
+    def child_env(self) -> Dict[str, str]:
+        env = super().child_env()
+        # Evaluation is forward-only; keep VLM on native SDPA instead of compiling flex_attention in subprocesses.
+        env.setdefault("TORCH_COMPILE_DISABLE", "1")
+        return env
+
     def command(self, ckpt: Path, out_dir: Path, tag: str) -> List[str]:
         root = devkit_root()
         if root.name not in ENTRIES:
@@ -90,6 +96,9 @@ class NavsimEvaluator(SubprocessEvaluator):
         overrides = self.overrides(config_dir, out_dir, tag, "trained_agent")
         entry = str(root / "navsim" / "planning" / "script" / script)
         if not distributed:
+            # NAVSIM 2.0 defaults to CPU-only Ray workers; keep GPU neural-agent evaluation single-process unless overridden.
+            if not any(o.lstrip("+~").split("=", 1)[0] == "worker" for o in overrides):
+                overrides = ["worker=sequential", *overrides]
             return [sys.executable, entry, *overrides]
         nproc = OmegaConf.select(self.section, "nproc") or self.visible_gpus()
         return [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={nproc}", entry, *overrides]

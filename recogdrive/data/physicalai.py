@@ -13,6 +13,7 @@ split clip_index.parquet gives them. The cache has the waymoe2e layout and loads
 
 import argparse
 import io
+import os
 import re
 import tempfile
 import zipfile
@@ -65,10 +66,15 @@ def video_frames(data: bytes, timestamps_us: np.ndarray, times: np.ndarray):
     import decord
 
     nearest = np.abs(timestamps_us[None, :] * 1e-6 - times[:, None]).argmin(axis=1)
-    with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
-        f.write(data)
-        f.flush()
-        return decord.VideoReader(f.name).get_batch(nearest.tolist()).asnumpy()
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as f:
+            f.write(data)
+            tmp_path = f.name
+        return decord.VideoReader(tmp_path).get_batch(nearest.tolist()).asnumpy()
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
 
 def convert(src: Path, out: Path, all_views: bool = False, stride: int = 1, max_clips: int = 0) -> int:

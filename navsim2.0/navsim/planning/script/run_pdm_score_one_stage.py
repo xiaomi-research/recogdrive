@@ -16,7 +16,7 @@ from nuplan.common.geometry.convert import relative_to_absolute_poses
 from nuplan.planning.script.builders.logging_builder import build_logger
 from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
 from nuplan.planning.utils.multithreading.worker_utils import worker_map
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from navsim.agents.abstract_agent import AbstractAgent
 from navsim.common.dataclasses import PDMResults, SensorConfig
@@ -220,8 +220,9 @@ def create_scene_aggregators(
 
         all_updates.append(updated_rows)
 
-    all_updates_df = pd.concat(all_updates, ignore_index=True).set_index("token")
-    full_score_df.update(all_updates_df)
+    if all_updates:
+        all_updates_df = pd.concat(all_updates, ignore_index=True).set_index("token")
+        full_score_df.update(all_updates_df)
     full_score_df.reset_index(inplace=True)
     full_score_df = full_score_df.drop(columns=["ego_simulated_states"])
 
@@ -234,6 +235,11 @@ def main(cfg: DictConfig) -> None:
     Main entrypoint for running PDMS evaluation.
     :param cfg: omegaconf dictionary
     """
+    if OmegaConf.select(cfg, "preflight.enabled"):
+        from recogdrive.navsim_preflight import run_preflight
+
+        return run_preflight(cfg, ["test"], OmegaConf.select(cfg, "agent.checkpoint_path"), scoring=True)
+
 
     build_logger(cfg)
     worker = build_worker(cfg)

@@ -85,13 +85,18 @@ case "${TRAIN_STAGE}" in
     CHECKPOINT="${CHECKPOINT:-/path/to/${MODEL_FAMILY}_${TRAINING_TARGET}_il.ckpt}"
     METRIC_CACHE_PATH="${METRIC_CACHE_PATH:-/path/to/metric_cache_train}"
     # DDP: FSDP2's per-block hooks cost the small planner's RL passes more than sharding saves (2.19 s vs 2.69 s
-    # a batch on a 3090); fp32 keeps AdamW (bf16 DDP weights need Muon's fp32 masters)
+    # a batch on a 3090). Muon keeps fp32 master copies so DDP bf16 keeps the VLM in bf16; AdamW needs fp32.
+    if [[ "${OPTIMIZER_TYPE}" == "muon" ]]; then
+      RL_PRECISION="${RL_PRECISION:-bf16}"
+    else
+      RL_PRECISION="${RL_PRECISION:-fp32}"
+    fi
     CHECKPOINT_ARGS=(
       "agent.checkpoint_path=${CHECKPOINT}"
       "agent.metric_cache_path=${METRIC_CACHE_PATH}"
       "agent.reference_policy_checkpoint=${CHECKPOINT}"
       train.strategy=ddp
-      train.precision=fp32
+      "train.precision=${RL_PRECISION}"
     )
     ;;
   *)

@@ -1,6 +1,8 @@
 # ReCogDrive Training and Evaluation
 
-For the NAVSIM Exp1-5, Waymo, and PhysicalAI configurations, see [Experiment Recipes](Experiment_Recipes.md).
+For the October 17 Exp1–5 matrix, exact InternVL 3/1 image budgets, Qwen input differences and cognitive VQA ingestion, see [Experiment Recipes](Experiment_Recipes.md).
+
+Functional checks can use generic local VLM weights without driving pretraining. See [the October 25 acceptance report](Framework_Acceptance_20261025.md) for current CPU/GPU/official HUGSIM evidence, exact source versions and the 2027 private matched-loader requirement. Earlier functional-test reports remain historical evidence.
 
 ## Stage 1: Vision-Language Models Driving Pretraining
 
@@ -160,6 +162,33 @@ CHECKPOINT=/path/to/epoch_0010.ckpt VLM_PATH=/path/to/vlm GPUS=2 \
   bash scripts/infer/run_recogdrive_infer.sh data_loader=nuscenes nuscenes.root=/path/to/nuscenes nuscenes.version=v1.0-trainval
 ```
 
+### Visualize one NAVSIM scene
+
+Copy a scene token from a scoring CSV or the `navtest` scene filter and use the model settings for your checkpoint. This runs inference for that token and writes `predictions.json` and `vis/<token>.png` under `OUTPUT_DIR`. The image shows the front camera, ego history and predicted path for that frame.
+
+```bash
+SCENE=your_scene_token
+CHECKPOINT=/path/to/last.ckpt VLM_PATH=/path/to/vlm SPLIT=test TRAIN_TEST_SPLIT=navtest \
+  GPUS=1 VISUALIZE=1 OUTPUT_DIR=/path/to/one_scene \
+  bash scripts/infer/run_recogdrive_infer.sh "train_test_split.scene_filter.tokens=[$SCENE]"
+```
+
+Use `NAVSIM_TREE=2.0` for the 2.0 dataset. If you know the log name, add `"train_test_split.scene_filter.log_names=[$LOG]"` with `LOG` set to the filename stem so the loader opens only that log.
+
+### Check NAVSIM inputs before running
+
+Add `+preflight=check` to the end of the training or inference command, or to the standalone NAVSIM 1.1 PDMS or 2.0 one-stage EPDMS scoring command. Keep the dataset, agent and checkpoint overrides from the run you want to check. The check uses the CPU and exits after printing JSON. Remove the override to start the run.
+
+```bash
+GPUS=1 CACHE_PATH=/path/to/navsim_feature_cache LOG_FILE=/tmp/navsim-preflight.log \
+  bash scripts/train/run_recogdrive_train.sh +preflight=check \
+  preflight.cache_config=/path/to/cache_build/code/hydra/config.yaml
+```
+
+The report identifies logs absent from the selected split and counts installed logs outside that split. It lists missing scene tokens, selected camera files or metric-cache entries as applicable. For feature caches it checks the inventory of complete feature/target pairs and reads one sample to verify the cache mode and its camera paths or hidden width. Missing scenes in cache-only training are warnings if usable scenes remain. Confirmed model or camera mismatches, missing required inputs and partial metric-cache coverage cause a nonzero exit.
+
+Supply `preflight.cache_config` with the original cache build's Hydra config. It is also discovered at `<cache_path>/metadata/hydra/config.yaml` if you saved it there. Checkpoint settings come from `code/hydra/config.yaml` beside the `.ckpt`. Use `preflight.checkpoint_config=/path/to/original/config.yaml` if you moved the weights. When a saved config is unavailable, the report marks the artifact's model and view settings as unknown. Use trusted NAVSIM logs and caches, which use pickle.
+
 **Closed loop.** `scripts/infer/run_recogdrive_closedloop.sh` serves a checkpoint to a closed-loop simulator (`SERVE=alpasim | hugsim | neuroncap`, with `PORT`, and `HOST=0.0.0.0` to accept other machines). `recogdrive/closedloop` turns the simulator's stream into the sample contract: it keeps the episode's ego poses by timestamp, interpolates the 0.5 s history (continuing the first pose at the reported speed before there is one), takes velocity and acceleration from the simulator or from the history, and feeds the camera images from memory, so every policy adapter drives every simulator.
 
 - **NeuroNCAP** (`SERVE=neuroncap`, port 9000): the HTTP API of its reference UniAD server (`GET /alive`, `POST /reset`, `POST /infer`). Each 0.5 s step it gets the six nuScenes cameras, `ego2world`, the CAN bus and the command and returns the first 6 poses (t + 0.5 .. 3 s) as (x, y) in the rear-axle frame, which its LQR controller tracks; the model needs at least a 3 s horizon. In neuro-ncap's run scripts, start this server in place of `inference/server.py` and point `--engine.model.port` at it.
@@ -267,7 +296,7 @@ This uses a Flow-GRPO-style SDE rollout to obtain per-step log-probabilities. `a
 
 Before running, modify the script parameters as needed  according to your hardware and training requirements. This command will start RL training immediately after configuration.
 
-The PDM reward of the sampled trajectories is computed on the CPU. `agent.grpo_reward_workers` processes per rank do it (default: half the CPU cores per rank, at most 16; 0 computes it in the training process): they load the batch's metric caches while the VLM runs and score its trajectories in parallel, with the same scores. A scene's trajectories are simulated and scored in one pass with the PDM reference (on NAVSIM 2.0 when the background traffic is the default log replay, which does not react to the ego), bitwise equal to scoring each trajectory on its own: per scene of 8 trajectories on one CPU core, 76 ms instead of 203 ms on NAVSIM 1.1 (with a bounding-box prefilter of the drivable-area polygons) and 121 ms instead of 358 ms on NAVSIM 2.0. The planner projects a sample's VLM features into cross-attention keys and values once for all its sampled trajectories and denoising steps, so RL memory barely grows with the group size: on an RTX 3090 a batch of 4 samples x 8 trajectories peaks at 5.8 GiB (21 GiB before) and 8 samples fit in 7.1 GiB. The RL passes of the small planner are many small kernels, and FSDP2's per-block hooks cost more there than sharding saves, so the RL scripts that keep the VLM frozen train with `train.strategy=ddp train.precision=fp32` (bf16 DDP weights need `agent.optimizer_type=muon`): such a batch takes 2.19 s instead of 2.69 s on an RTX 3090.
+The PDM reward of the sampled trajectories is computed on the CPU. `agent.grpo_reward_workers` processes per rank do it (default: half the CPU cores per rank, at most 16; 0 computes it in the training process): they load the batch's metric caches while the VLM runs and score its trajectories in parallel, with the same scores. A scene's trajectories are simulated and scored in one pass with the PDM reference (on NAVSIM 2.0 when the background traffic is the default log replay, which does not react to the ego), bitwise equal to scoring each trajectory on its own: per scene of 8 trajectories on one CPU core, 76 ms instead of 203 ms on NAVSIM 1.1 (with a bounding-box prefilter of the drivable-area polygons) and 121 ms instead of 358 ms on NAVSIM 2.0. The planner projects a sample's VLM features into cross-attention keys and values once for all its sampled trajectories at each denoising step, so RL memory barely grows with the group size: on an RTX 3090 a batch of 4 samples x 8 trajectories peaks at 5.8 GiB (21 GiB before) and 8 samples fit in 7.1 GiB. The RL passes of the small planner are many small kernels, and FSDP2's per-block hooks cost more there than sharding saves, so RL launchers use `train.strategy=ddp` (`train.precision=fp32` for AdamW, `train.precision=bf16` for Muon, which keeps fp32 master copies): such a batch takes 2.19 s instead of 2.69 s on an RTX 3090.
 
 
 ### Step 3: Configure and Run Evaluation
@@ -282,3 +311,5 @@ This will evaluate your trained agent using **PDM scores** on the navtest.
 
 
 See [Refactor iteration and VQA/planning training](Refactor_Iteration.md) for the shared implementation, main-compatible defaults, alternating VQA/planning batches, checkpoint guarantees and verification commands.
+
+Current source-bound framework, dataset and simulator acceptance status: [2026-10-23 layered acceptance](Framework_Acceptance_20261023.md).
