@@ -78,11 +78,20 @@ class DistributedContext:
             dist.all_reduce(out, op=dist.ReduceOp.SUM)
         return out
 
+    def broadcast_object(self, value, src: int = 0):
+        """Broadcast a Python object from `src` to all ranks using the CPU gloo group."""
+        if dist.is_initialized() and self.world_size > 1:
+            payload = [value if self.rank == src else None]
+            dist.broadcast_object_list(payload, src=src, group=self.gloo_group())
+            return payload[0]
+        return value
+
     def barrier(self) -> None:
         if dist.is_initialized() and self.world_size > 1:
             dist.barrier()
 
-    def close(self) -> None:
+    def close(self, barrier: bool = True) -> None:
         if dist.is_initialized():
-            self.barrier()
+            if barrier:
+                self.barrier()
             dist.destroy_process_group()

@@ -59,6 +59,7 @@ def test_experiment_recipes_compose_real_training_arguments(tmp_path, tree, exp)
     assert cfg.agent.sampling_method == ("ddim" if exp == 1 else "flow")
     assert cfg.agent.lora_rank == (0 if exp <= 2 else 128)
     assert cfg.trainer.params.max_epochs == (100 if exp <= 2 else 30)
+    assert cfg.agent.lr_schedule == ("main" if exp <= 2 else "step")
     assert cfg.agent.cam_type == ("single" if exp <= 3 else "multi")
     assert cfg.agent.vlm_type == ("qwen" if exp == 5 else "internvl")
     assert cfg.agent.front_num_patches == (3 if exp == 4 else None)
@@ -86,6 +87,11 @@ def test_rl_recipe_retains_inputs_and_matching_checkpoint(tmp_path, exp, tree, f
     assert cfg.agent.vlm_type == family and cfg.agent.cam_type == "multi"
     assert cfg.agent.front_num_patches == front and cfg.agent.side_num_patches == (1 if exp == 4 else None)
     assert cfg.agent.lora_rank == 128
+    assert cfg.agent.lr_schedule == "main"
+    assert cfg.dataloader.params.batch_size == 1
+    expected_ac = ["Qwen2DecoderLayer"] if exp == 4 else ["Qwen3VLTextDecoderLayer"]
+    assert list(cfg.train.activation_checkpointing) == expected_ac
+    assert cfg.train.compile is False
     assert cfg.train.ema_decay == 0.999 and cfg.trainer.params.max_epochs == 10
 
 

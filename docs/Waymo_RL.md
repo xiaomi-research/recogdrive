@@ -34,7 +34,7 @@ Sources: [Waymo's released per-frame RFS implementation](https://github.com/waym
 
 ### Explicit RFS development experiment on official val (473)
 
-Convert the public training and official validation TFRecords with all views, then run 5-second IL on `training`. Use the same Bash session for both stages so they share the model, camera, LoRA, and sampling settings. Add any action-normalization overrides to the shared arguments.
+Convert the public training and official validation TFRecords with all views, then run 5-second IL on `training`. Use the same Bash session for both stages so they share the model, camera, LoRA, and sampling settings. Five-second waypoint models automatically default to highway-safe `[-5, -40, -π]` to `[150, 40, π]` normalization bounds; to compute exact dataset bounds instead, run `PYTHONPATH=navsim1.1:. python -m recogdrive.data.action_norm --cache "$WAYMOE2E_CACHE_PATH" --split training` and add the printed `agent.action_norm_min`/`agent.action_norm_max` overrides to `WAYMO_ARGS`.
 
 ```bash
 export WAYMOE2E_CACHE_PATH=/path/to/waymo_multi_view_cache

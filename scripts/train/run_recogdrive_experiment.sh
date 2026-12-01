@@ -30,10 +30,16 @@ export TRAINING_TARGET=waypoint
 export MODEL_FAMILY=internvl3
 if [[ "${EXP}" == 5 ]]; then export MODEL_FAMILY=qwenvl3; fi
 if [[ "${TRAIN_STAGE}" == il ]]; then
-  if (( EXP <= 2 )); then export MAX_EPOCHS="${MAX_EPOCHS:-100}"
-  else export MAX_EPOCHS="${MAX_EPOCHS:-30}"; fi
+  if (( EXP <= 2 )); then
+    export MAX_EPOCHS="${MAX_EPOCHS:-100}"
+    export LR_SCHEDULE="${LR_SCHEDULE:-main}"
+  else
+    export MAX_EPOCHS="${MAX_EPOCHS:-30}"
+    export LR_SCHEDULE="${LR_SCHEDULE:-step}"
+  fi
 else
   export MAX_EPOCHS="${MAX_EPOCHS:-10}"
+  export LR_SCHEDULE="${LR_SCHEDULE:-main}"
   : "${CHECKPOINT:?set CHECKPOINT to the matching IL checkpoint for this experiment}"
 fi
 export EXPERIMENT_NAME="${EXPERIMENT_NAME:-recogdrive_exp${EXP}_${SAMPLING_METHOD}_${TRAIN_STAGE}_${DATASET}_navsim${NAVSIM_TREE:-1.1}}"
@@ -54,6 +60,27 @@ if [[ "${EXP}" == 4 ]]; then
 elif [[ "${EXP}" == 5 ]]; then
   ARGS+=("agent.qwen_image_short_sides=[${FRONT_SHORT_SIDE:-960},${SIDE_SHORT_SIDE:-480}]"
          "agent.qwen_max_input_tokens=${VLM_MAX_LENGTH:-8704}")
+fi
+if (( EXP >= 4 )) && [[ "${TRAIN_STAGE}" == rl ]]; then
+  export BATCH_SIZE="${BATCH_SIZE:-1}"
+  _HAS_AC_OVERRIDE=0
+  _HAS_COMPILE_OVERRIDE=0
+  for _arg in "$@"; do
+    case "${_arg}" in
+      train.activation_checkpointing=*|+train.activation_checkpointing=*) _HAS_AC_OVERRIDE=1 ;;
+      train.compile=*|+train.compile=*) _HAS_COMPILE_OVERRIDE=1 ;;
+    esac
+  done
+  if [[ "${_HAS_AC_OVERRIDE}" == "0" && "${ACTIVATION_CHECKPOINTING:-auto}" != "none" ]]; then
+    if [[ "${EXP}" == 4 ]]; then
+      ARGS+=('train.activation_checkpointing=[Qwen2DecoderLayer]')
+    else
+      ARGS+=('train.activation_checkpointing=[Qwen3VLTextDecoderLayer]')
+    fi
+    if [[ "${_HAS_COMPILE_OVERRIDE}" == "0" ]]; then
+      ARGS+=('train.compile=false')
+    fi
+  fi
 fi
 case "${DATASET}" in
   navsim)

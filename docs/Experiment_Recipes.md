@@ -10,7 +10,7 @@ Run these examples from the repository root with Bash. They use the launchers sh
 | 4 | InternVL LoRA rank 128 | surround | 30 | same selected method |
 | 5 | Qwen-VL LoRA rank 128 | surround | 30 | same selected method |
 
-The commands set EMA decay to 0.999 and LoRA alpha to 16. They use 30 IL epochs for Exp3–5 and the launcher default of 10 epochs for RL. Save each run's resolved Hydra configuration together with its checkpoint.
+The commands set EMA decay to 0.999 and LoRA alpha to 16. They use 30 IL epochs for Exp3–5 and the launcher default of 10 epochs for RL. When `MAX_EPOCHS < 100` (such as 30-epoch Exp3–5 IL) and `LR_SCHEDULE` is unset, the training launcher automatically selects `LR_SCHEDULE=step` so cosine decay finishes at `min_lr` by epoch 30 (default 100-epoch IL and 10-epoch RL keep `LR_SCHEDULE=main`). Save each run's resolved Hydra configuration together with its checkpoint.
 
 ## NAVSIM 1.1: start with Exp1/2
 
@@ -62,13 +62,13 @@ The example uses the single-3090 settings verified for one IL update and reload.
 
 ```bash
 QWEN_INPUT=('agent.qwen_image_short_sides=[960,480]' agent.qwen_max_input_tokens=8704)
-SAMPLING_METHOD="$SAMPLE" MAX_EPOCHS=30 EXPERIMENT_NAME=exp5_navsim11_il LOG_FILE=exp5_navsim11_il.log \
+OPTIMIZER_TYPE=muon SAMPLING_METHOD="$SAMPLE" MAX_EPOCHS=30 EXPERIMENT_NAME=exp5_navsim11_il LOG_FILE=exp5_navsim11_il.log \
 VLM_PATH=/path/to/UniDriveVLA_Nusc_Base_Stage1 \
 CACHE_PATH=/path/to/navsim_multi_image_cache \
 bash scripts/train/run_recogdrive_qwenvl3_unidrive_il.sh "${LORA128[@]}" "${MULTI[@]}" "${QWEN_INPUT[@]}"
 ```
 
-Exp5 passes target short sides of 960 for the front view and 480 for the other views to the Qwen processor, which aligns dimensions to its visual patch grid. The planning prompt is limited to 8704 tokens, including image tokens. Qwen uses its processor defaults when the two Qwen overrides are unset.
+`run_recogdrive_qwenvl3_unidrive_il.sh` defaults `OPTIMIZER_TYPE=muon` even when invoked standalone (override `OPTIMIZER_TYPE=adamw` if desired). Exp5 passes target short sides of 960 for the front view and 480 for the other views to the Qwen processor, which aligns dimensions to its visual patch grid. The planning prompt is limited to 8704 tokens, including image tokens. Qwen uses its processor defaults when the two Qwen overrides are unset.
 
 The plain Qwen3-VL-2B-Instruct weights available on the server are sufficient for a smoke check, but are not a substitute for the requested UniDriveVLA Stage1 weights in the final Exp5 comparison.
 
@@ -97,11 +97,11 @@ EXPERIMENT_NAME=exp5_physicalai_il LOG_FILE=exp5_physicalai_il.log \
 bash scripts/train/run_recogdrive_physicalai_il.sh "${LORA128[@]}" "${QWEN_INPUT[@]}"
 ```
 
-For Exp1/2 RL use `FROZEN`, the front cache, and that experiment's sampler. For Exp3 RL use `LORA128` with the front cache. In each case supply the corresponding IL checkpoint and a distinct experiment name and log. Plan the RL batch size separately from the single-card IL check.
+For Exp1/2 RL use `FROZEN`, the front cache, and that experiment's sampler. For Exp3 RL use `LORA128` with the front cache. For Exp4/5 online multi-view/LoRA RL, the launchers automatically default to `BATCH_SIZE=1` per GPU and enable decoder activation checkpointing (`Qwen2DecoderLayer` / `Qwen3VLTextDecoderLayer`, with `train.compile=false`) to prevent OOM even on 8-GPU nodes; on 80 GB GPUs you can raise `BATCH_SIZE` or pass `ACTIVATION_CHECKPOINTING=none` / `train.activation_checkpointing=[]`. In each case supply the corresponding IL checkpoint and a distinct experiment name and log.
 
 For NAVSIM 1.1 PDMS or NAVSIM 2.0 one-stage EPDMS scoring, pass `TRAINING_CONFIG=/path/to/run/code/hydra/config.yaml CHECKPOINT=/path/to/run/last.ckpt OUTPUT_DIR=/path/to/new_eval` to `scripts/evaluation/run_recogdrive_agent_pdm_score_evaluation_2b.sh` (1.1) or `scripts/evaluation/run_recogdrive_agent_epdms_navsim20.sh` (2.0) to inherit the exact trained model, camera, tile, LoRA and sampler settings. For 2.0 one-stage scoring, include at least two adjacent frames from the same log, with the requested camera files for both frames, so the evaluator can calculate extended comfort.
 
-Waymo and PhysicalAI use 5-second targets with online image encoding (`CACHE_HIDDEN_STATE=False`). Validate the action normalization against the 5-second trajectories and reuse it for training and evaluation. For Waymo, the paired multi-view IL and `WAYMO_DEV_RFS_RL=1` commands share the same model settings. RFS on the same official val used for RL is a development-set result. [Waymo IL and RL](Waymo_RL.md)
+Waymo and PhysicalAI use 5-second targets with online image encoding (`CACHE_HIDDEN_STATE=False`). When `action_norm_min`/`action_norm_max` are unset on >4-second horizons, the planner automatically uses highway-safe 5-second bounds (`[-5, -40, -π]` to `[150, 40, π]`) rather than clipping to NAVSIM's 4-second 65 m limit. To fit tighter dataset-exact bounds, run `PYTHONPATH=navsim1.1:. python -m recogdrive.data.action_norm --cache /path/to/cache --split training` and pass the printed `agent.action_norm_min`/`agent.action_norm_max` overrides for training and inherit them via `TRAINING_CONFIG` for evaluation. For Waymo, the paired multi-view IL and `WAYMO_DEV_RFS_RL=1` commands share the same model settings. RFS on the same official val used for RL is a development-set result. [Waymo IL and RL](Waymo_RL.md)
 
 Run HUGSIM with the matching saved Hydra config and trained checkpoint, the official simulator environment, and scene assets. [Closed-loop evaluation](Closedloop_Evaluation.md)
 

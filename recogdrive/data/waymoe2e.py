@@ -279,3 +279,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     written = convert(args.tfrecords, args.out, args.split, args.stride, args.views == "all")
     print(f"wrote {written} samples to {args.out / args.split}")
+    if written > 0:
+        from recogdrive.data.action_norm import compute_action_norm_stats
+
+        stats = compute_action_norm_stats(args.out, split=args.split)
+        print("action_norm overrides:", " ".join(stats["hydra_overrides"]))

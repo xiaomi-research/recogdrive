@@ -136,7 +136,10 @@ class Trainer:
         import_plugins(cfg)
         self.agent = instantiate(cfg.agent)
         check_policy(self.agent)
-        self.output_dir = Path(cfg.output_dir)
+        output_dir = str(cfg.output_dir)
+        if hasattr(self.ctx, "broadcast_object"):
+            output_dir = str(self.ctx.broadcast_object(output_dir, src=0))
+        self.output_dir = Path(output_dir)
         if self.ctx.is_main:
             self.output_dir.mkdir(parents=True, exist_ok=True)
         self.monitor = Monitor(cfg, self.output_dir, self.ctx.is_main)
@@ -204,7 +207,11 @@ class Trainer:
             except BaseException:
                 logger.exception("could not finish pending checkpoint after training failed")
             try:
-                self.ctx.close()
+                close = self.ctx.close
+                if "barrier" in inspect.signature(close).parameters:
+                    close(barrier=False)
+                else:
+                    close()
             except BaseException:
                 logger.exception("could not close distributed context after training failed")
             try:

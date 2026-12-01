@@ -23,7 +23,10 @@ TRAIN_STAGE="${TRAIN_STAGE:-il}"                # il | rl
 SAMPLING_METHOD="${SAMPLING_METHOD:-ddim}"      # ddim | ddpm | flow
 OPTIMIZER_TYPE="${OPTIMIZER_TYPE:-adamw}"       # adamw | muon
 GRPO_OBJECTIVE="${GRPO_OBJECTIVE:-main}"        # main | ppo; ppo is an explicit algorithm change
-LR_SCHEDULE="${LR_SCHEDULE:-main}"              # main epoch recipe | step schedule
+if [[ -z "${LR_SCHEDULE:-}" ]]; then
+  _LR_SCHEDULE_UNSET=1
+  LR_SCHEDULE="main"
+fi
 WAYMOE2E="${WAYMOE2E:-False}"
 if [[ "${WAYMOE2E,,}" == "true" ]]; then
   CACHE_HIDDEN_STATE="${CACHE_HIDDEN_STATE:-False}"
@@ -71,6 +74,10 @@ case "${TRAIN_STAGE}" in
   il)
     GRPO="False"
     MAX_EPOCHS="${MAX_EPOCHS:-100}"
+    if [[ "${_LR_SCHEDULE_UNSET:-0}" == "1" ]] && (( MAX_EPOCHS < 100 )); then
+      LR_SCHEDULE="step"
+      echo "MAX_EPOCHS=${MAX_EPOCHS} (< 100) with unset LR_SCHEDULE; using LR_SCHEDULE=step so cosine decay finishes at epoch ${MAX_EPOCHS}. Set LR_SCHEDULE=main to keep the 200-epoch legacy curve."
+    fi
     BATCH_SIZE="${BATCH_SIZE:-4}"
     CHECKPOINT_ARGS=()
     ;;
@@ -141,6 +148,7 @@ else
   fi
 fi
 EXPERIMENT_NAME="${EXPERIMENT_NAME:-training_recogdrive_${MODEL_FAMILY}_${SAMPLING_METHOD}_${TRAINING_TARGET}_${OPTIMIZER_TYPE}_${TRAIN_STAGE}_navsim${NAVSIM_TREE}}"
+EXPERIMENT_UID="${EXPERIMENT_UID:-$(date +%Y.%m.%d.%H.%M.%S)}"
 LOG_FILE="${LOG_FILE:-train_recogdrive_${MODEL_FAMILY}_${SAMPLING_METHOD}_${TRAINING_TARGET}_${OPTIMIZER_TYPE}_${TRAIN_STAGE}_navsim${NAVSIM_TREE}.txt}"
 
 echo "MODEL_FAMILY=${MODEL_FAMILY}"
@@ -155,9 +163,52 @@ echo "CACHE_PATH=${CACHE_PATH}"
 echo "CACHE_HIDDEN_STATE=${CACHE_HIDDEN_STATE}"
 echo "WAYMOE2E=${WAYMOE2E}"
 echo "NAVSIM_DEVKIT_ROOT=${NAVSIM_DEVKIT_ROOT}"
-if [[ "${_RL_BATCH_DEFAULT:-}" == "1" ]] && (( GPUS < 8 )); then
-  BATCH_SIZE=1
-  echo "RL default BATCH_SIZE=16 is for 8 GPUs; using 1 on GPUS=${GPUS}. Set BATCH_SIZE to override."
+_HEAVY_ONLINE_RL=0
+_HAS_AC_OVERRIDE=0
+_HAS_COMPILE_OVERRIDE=0
+for _arg in "$@"; do
+  case "${_arg}" in
+    train.activation_checkpointing=*|+train.activation_checkpointing=*)
+      _HAS_AC_OVERRIDE=1
+      ;;
+    train.compile=*|+train.compile=*)
+      _HAS_COMPILE_OVERRIDE=1
+      ;;
+  esac
+done
+if [[ "${CACHE_HIDDEN_STATE,,}" == "false" ]]; then
+  for _arg in "$@"; do
+    case "${_arg}" in
+      agent.cam_type=multi|agent.train_backbone=true|agent.train_backbone=True)
+        _HEAVY_ONLINE_RL=1
+        ;;
+      agent.lora_rank=*)
+        if [[ "${_arg#agent.lora_rank=}" != "0" ]]; then
+          _HEAVY_ONLINE_RL=1
+        fi
+        ;;
+    esac
+  done
+fi
+if [[ "${_RL_BATCH_DEFAULT:-}" == "1" ]]; then
+  if [[ "${_HEAVY_ONLINE_RL}" == "1" ]]; then
+    BATCH_SIZE=1
+    echo "Online multi-view/LoRA RL defaults to BATCH_SIZE=1 per GPU to prevent OOM; set BATCH_SIZE explicitly to override."
+  elif (( GPUS < 8 )); then
+    BATCH_SIZE=1
+    echo "RL default BATCH_SIZE=16 is for 8 GPUs; using 1 on GPUS=${GPUS}. Set BATCH_SIZE to override."
+  fi
+fi
+if [[ "${TRAIN_STAGE}" == "rl" && "${_HEAVY_ONLINE_RL}" == "1" && "${_HAS_AC_OVERRIDE}" == "0" && "${ACTIVATION_CHECKPOINTING:-auto}" != "none" ]]; then
+  if [[ "${VLM_TYPE}" == "qwen" ]]; then
+    CHECKPOINT_ARGS+=('train.activation_checkpointing=[Qwen3VLTextDecoderLayer]')
+  else
+    CHECKPOINT_ARGS+=('train.activation_checkpointing=[Qwen2DecoderLayer]')
+  fi
+  if [[ "${_HAS_COMPILE_OVERRIDE}" == "0" ]]; then
+    CHECKPOINT_ARGS+=('train.compile=false')
+  fi
+  echo "Online multi-view/LoRA RL enables decoder activation checkpointing (with train.compile=false) by default; pass ACTIVATION_CHECKPOINTING=none or train.activation_checkpointing=[] to disable."
 fi
 echo "GPUS=${GPUS}"
 echo "BATCH_SIZE=${BATCH_SIZE}"
@@ -204,6 +255,7 @@ torchrun \
   trainer.params.devices="${GPUS_PER_NODE}" \
   "${SMOKE_ARGS[@]}" \
   experiment_name="${EXPERIMENT_NAME}" \
+  experiment_uid="${EXPERIMENT_UID}" \
   train_test_split="${TRAIN_TEST_SPLIT}" \
   cache_path="${CACHE_PATH}" \
   waymoe2e="${WAYMOE2E}" \

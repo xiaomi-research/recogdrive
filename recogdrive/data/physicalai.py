@@ -159,3 +159,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     written = convert(args.src, args.out, args.views == "all", args.stride, args.max_clips)
     print(f"wrote {written} samples to {args.out}")
+    if written > 0:
+        from recogdrive.data.action_norm import compute_action_norm_stats
+
+        for split_name in ("train", "val"):
+            if (args.out / split_name).is_dir():
+                stats = compute_action_norm_stats(args.out, split=split_name)
+                print(f"{split_name} action_norm overrides:", " ".join(stats["hydra_overrides"]))

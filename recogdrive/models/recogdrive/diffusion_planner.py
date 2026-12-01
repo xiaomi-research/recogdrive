@@ -34,6 +34,9 @@ from .trajectory_utils import delta_to_waypoint, validate_training_target
 
 WAYPOINT_NORM_MIN = [-1.57, -19.68, -1.67]
 WAYPOINT_NORM_MAX = [65.17, 22.32, 1.86]
+# 5 s highway-safe defaults for Waymo E2E / PhysicalAI-AV when action_norm_min/max are unset.
+WAYPOINT_NORM_MIN_5S = [-5.0, -40.0, -3.141593]
+WAYPOINT_NORM_MAX_5S = [150.0, 40.0, 3.141593]
 DELTA_NORM_MIN = [-1.62, -9.38, -1.02]
 DELTA_NORM_MAX = [29.72, 9.98, 0.86]
 
@@ -156,7 +159,8 @@ class ReCogDriveDiffusionPlannerConfig(PretrainedConfig):
     vlm_hidden_size: Optional[int] = None
     training_target: Literal['waypoint', 'delta'] = 'waypoint'
     delta_interval_length: float = 0.5
-    # (x, y, heading) range mapped to [-1, 1]; sampled actions are clipped to it. None = NAVSIM 4 s statistics.
+    # (x, y, heading) range mapped to [-1, 1]; sampled actions are clipped to it.
+    # None = NAVSIM 4 s statistics for <=4 s horizons, or 5 s highway-safe bounds for >4 s horizons.
     action_norm_min: Optional[List[float]] = None
     action_norm_max: Optional[List[float]] = None
     
@@ -1141,7 +1145,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
     def norm_bounds(self, device: torch.device, dtype: torch.dtype):
         config = self.config
-        low, high = (WAYPOINT_NORM_MIN, WAYPOINT_NORM_MAX) if config.training_target == "waypoint" else (DELTA_NORM_MIN, DELTA_NORM_MAX)
+        if config.training_target == "waypoint":
+            horizon_s = float(config.action_horizon) * float(config.delta_interval_length)
+            if horizon_s > 4.0 + 1e-6:
+                low, high = WAYPOINT_NORM_MIN_5S, WAYPOINT_NORM_MAX_5S
+            else:
+                low, high = WAYPOINT_NORM_MIN, WAYPOINT_NORM_MAX
+        else:
+            low, high = DELTA_NORM_MIN, DELTA_NORM_MAX
         return action_norm_bounds(tuple(config.action_norm_min or low), tuple(config.action_norm_max or high), device, dtype)
 
     def denorm_odo(self, normalized_trajectory: torch.Tensor) -> torch.Tensor:

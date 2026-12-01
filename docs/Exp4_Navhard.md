@@ -28,7 +28,7 @@ These single-card settings passed one real eight-camera NAVSIM IL update and a f
 
 If GPU memory allows, append `train.activation_checkpointing_layers=16` to try the faster batch-1 IL profile. On one RTX 3090, a deterministic 28/16/28-layer comparison with the same real eight-camera sample and seed reduced median steady step time from 2.609 s to 2.388 s (1.09× throughput). All eight losses and 738 saved state tensors matched bit for bit. Peak allocated memory rose from 8.41 GiB to 17.28 GiB. The deterministic settings were applied in the benchmark only; two earlier runs in ordinary CUDA mode showed the same timing trend but their baselines did not reproduce bit for bit. Keep the all-layer setting above if memory is tight. Larger batches and RL were not tested.
 
-For RL, reuse the same overrides and cache, set `OPTIMIZER_TYPE=muon`, `CHECKPOINT` to the matching IL checkpoint and `METRIC_CACHE_PATH` to the training metric cache, and use `scripts/train/run_recogdrive_internvl3_waypoint_rl.sh`. Tile counts default to unset for other runs and do not apply to Qwen.
+For RL, reuse the same overrides and cache, set `OPTIMIZER_TYPE=muon`, `CHECKPOINT` to the matching IL checkpoint and `METRIC_CACHE_PATH` to the training metric cache, and use `scripts/train/run_recogdrive_internvl3_waypoint_rl.sh` (online multi-view/LoRA RL automatically defaults to `BATCH_SIZE=1` per GPU and enables `Qwen2DecoderLayer` activation checkpointing with `train.compile=false` unless overridden via `BATCH_SIZE` or `ACTIVATION_CHECKPOINTING=none`). Tile counts default to unset for other runs and do not apply to Qwen.
 
 ## Navhard: use the saved training configuration
 
