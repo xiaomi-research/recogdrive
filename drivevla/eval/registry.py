@@ -196,16 +196,27 @@ class SubprocessEvaluator:
         return results
 
 
+def _link_or_copy(src, dst) -> None:
+    import shutil
+
+    dst_path = Path(dst)
+    dst_path.unlink(missing_ok=True)
+    try:
+        os.link(src, dst_path)
+    except OSError:
+        shutil.copyfile(src, dst_path)
+
+
 def snapshot(ckpt: Path, out_dir: Path) -> Path:
-    """Copy of a checkpoint (and its `_vlm` export) that later epochs cannot overwrite."""
+    """Zero-copy hardlink (with copy fallback) of a checkpoint and its `_vlm` export that survives pruning."""
     import shutil
 
     out_dir.mkdir(parents=True, exist_ok=True)
     copy = out_dir / ckpt.name
-    shutil.copyfile(ckpt, copy)
+    _link_or_copy(ckpt, copy)
     vlm = ckpt.with_name(ckpt.stem + "_vlm")
     if vlm.is_dir():
-        shutil.copytree(vlm, copy.with_name(copy.stem + "_vlm"), dirs_exist_ok=True)
+        shutil.copytree(vlm, copy.with_name(copy.stem + "_vlm"), copy_function=_link_or_copy, dirs_exist_ok=True)
     return copy
 
 

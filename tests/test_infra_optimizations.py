@@ -367,3 +367,24 @@ def test_navsim_preflight_discovers_modern_trainer_config_yaml(tmp_path):
     OmegaConf.save(OmegaConf.merge(cfg, {"agent": {"lora_rank": 16}}), run_dir / "config.yaml")
     bad = check_navsim(cfg, "test", ckpt)
     assert any("checkpoint lora_rank" in err for err in bad["errors"])
+
+
+def test_eval_snapshot_uses_hardlinks_and_survives_pruning(tmp_path):
+    from drivevla.eval.registry import snapshot
+
+    src = tmp_path / "epoch_0001.safetensors"
+    src.write_bytes(b"weights")
+    src_vlm = tmp_path / "epoch_0001_vlm"
+    src_vlm.mkdir()
+    (src_vlm / "model.safetensors").write_bytes(b"vlm-weights")
+
+    snap = snapshot(src, tmp_path / "eval" / "epoch_0001")
+    snap_vlm = snap.with_name(snap.stem + "_vlm")
+    assert snap.stat().st_ino == src.stat().st_ino
+    assert (snap_vlm / "model.safetensors").stat().st_ino == (src_vlm / "model.safetensors").stat().st_ino
+
+    src.unlink()
+    import shutil
+    shutil.rmtree(src_vlm)
+    assert snap.read_bytes() == b"weights"
+    assert (snap_vlm / "model.safetensors").read_bytes() == b"vlm-weights"
