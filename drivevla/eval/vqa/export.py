@@ -11,6 +11,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Optional
 
 MODEL_TOKEN = "__RECOGDRIVE_VQA_MODEL__"
 CUDA_ENV = "RECOGDRIVE_VQA_CUDA_VISIBLE_DEVICES"
@@ -97,6 +98,19 @@ def _save_pretrained_unwrapped(model, destination: Path) -> None:
         modeling_utils.unwrap_model = original
 
 
+def _copy_remote_code_files(source_hint: Optional[str], destination: Path) -> None:
+    """Copy trust_remote_code *.py modules (e.g., InternVL) alongside save_pretrained output."""
+    if not source_hint:
+        return
+    src = Path(str(source_hint)).expanduser()
+    if not src.is_dir():
+        return
+    for py_file in sorted(src.glob("*.py")):
+        dst = destination / py_file.name
+        if not dst.exists():
+            shutil.copy2(py_file, dst)
+
+
 def _export_to(checkpoint: Path, agent_config: Path, destination: Path, key: str) -> None:
     import torch
 
@@ -121,6 +135,8 @@ def _export_to(checkpoint: Path, agent_config: Path, destination: Path, key: str
     _save_pretrained_unwrapped(model, destination)
     if getattr(backbone, "tokenizer", None) is not None:
         backbone.tokenizer.save_pretrained(destination)
+    source_vlm = getattr(agent, "vlm_path", None) or getattr(getattr(model, "config", None), "_name_or_path", None)
+    _copy_remote_code_files(source_vlm, destination)
     if not (destination / "config.json").is_file():
         raise RuntimeError("HF export did not write config.json")
     if not (any(destination.glob("*.safetensors")) or any(destination.glob("pytorch_model*.bin"))):

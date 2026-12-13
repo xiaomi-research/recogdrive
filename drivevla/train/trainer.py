@@ -874,6 +874,18 @@ class Trainer:
             if preprocessor is not None and all(preprocessor is not item for item in saved):
                 preprocessor.save_pretrained(out_dir)
                 saved.append(preprocessor)
+        source_vlm = (
+            getattr(self.agent, "vlm_path", None)
+            or OmegaConf.select(self.cfg, "agent.vlm_path", default=None)
+            or getattr(getattr(backbone.model, "config", None), "_name_or_path", None)
+        )
+        if source_vlm:
+            src_dir = Path(str(source_vlm)).expanduser()
+            if src_dir.is_dir():
+                for py_file in sorted(src_dir.glob("*.py")):
+                    dst = out_dir / py_file.name
+                    if not dst.exists():
+                        shutil.copy2(py_file, dst)
 
     def copy_ckpt(self, src: Path, dst: Path) -> None:
         dst.parent.mkdir(parents=True, exist_ok=True)

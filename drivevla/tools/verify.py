@@ -321,11 +321,22 @@ def check_fwd_bwd_parity(
         f = _clone_batch(features)
         t = _clone_batch(targets)
         out = model(f, t)
-        loss = model.compute_loss(f, t, out) if hasattr(model, "compute_loss") else _extract_primary_tensor(out)
+        if hasattr(out, "loss") and out.loss is not None:
+            loss = out.loss
+        elif isinstance(out, Mapping) and "loss" in out and out["loss"] is not None:
+            loss = out["loss"]
+        elif hasattr(model, "compute_loss"):
+            loss = model.compute_loss(f, t, out)
+        else:
+            loss = _extract_primary_tensor(out)
         if loss.ndim > 0:
             loss = loss.mean()
         loss.backward()
-        grads = {n: p.grad.detach().cpu().numpy() for n, p in model.named_parameters() if p.requires_grad and p.grad is not None}
+        grads = {
+            n.replace("_orig_mod.", ""): p.grad.detach().cpu().numpy()
+            for n, p in model.named_parameters()
+            if p.requires_grad and p.grad is not None
+        }
         return float(loss.detach().cpu().item()), grads
 
     ref_loss, ref_grads = _run(ref_model)

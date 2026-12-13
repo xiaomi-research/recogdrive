@@ -148,3 +148,20 @@ def test_unwrap_override_is_restored_when_hf_save_fails(tmp_path):
     else:
         raise AssertionError("expected wrapped model to be rejected")
     assert modeling_utils.unwrap_model is original_unwrap
+
+
+def test_copy_remote_code_files_preserves_trust_remote_code_modules(tmp_path):
+    src = tmp_path / "base_vlm"
+    dst = tmp_path / "exported_vlm"
+    src.mkdir()
+    dst.mkdir()
+    (src / "configuration_internvl_chat.py").write_text("# config module\n", encoding="utf-8")
+    (src / "modeling_internvl_chat.py").write_text("# model module\n", encoding="utf-8")
+    (src / "config.json").write_text('{"stale": true}', encoding="utf-8")
+    (dst / "config.json").write_text('{"fresh": true}', encoding="utf-8")
+
+    export._copy_remote_code_files(str(src), dst)
+
+    assert (dst / "configuration_internvl_chat.py").read_text(encoding="utf-8") == "# config module\n"
+    assert (dst / "modeling_internvl_chat.py").read_text(encoding="utf-8") == "# model module\n"
+    assert json.loads((dst / "config.json").read_text(encoding="utf-8")) == {"fresh": True}
