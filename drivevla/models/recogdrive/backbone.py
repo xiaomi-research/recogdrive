@@ -424,7 +424,20 @@ class RecogDriveBackbone(nn.Module):
             raise ValueError(f"Qwen prompt exceeds qwen_max_input_tokens={limit}; reduce the image sizes or camera count")
         # The processor is on the CPU. Uniform-length batches can use the planner's unmasked attention kernel.
         has_padding = return_attention_mask and not model_inputs["attention_mask"].all().item()
-        model_inputs = model_inputs.to(self.device)
+        device = torch.device(self.device)
+        if device.type == "cuda":
+            model_inputs = {
+                key: (
+                    value.pin_memory().to(device, non_blocking=True)
+                    if torch.is_tensor(value) and value.device.type == "cpu"
+                    else value.to(device, non_blocking=True)
+                    if torch.is_tensor(value)
+                    else value
+                )
+                for key, value in model_inputs.items()
+            }
+        else:
+            model_inputs = model_inputs.to(device)
 
         # The generation model's own hidden_states[-1]: for Qwen3-VL it is the last decoder layer before the final
         # norm, unlike self.model.model's. logits_to_keep=1 leaves the LM head one position instead of every token.

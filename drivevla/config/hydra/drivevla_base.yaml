@@ -100,7 +100,7 @@ evaluator:
     corruption: ''  # DriveBench, e.g. Fog or NoImage
     gpt: false  # DriveBench GPT score, reads OPENAI_API_KEY
     batch_size: null
-    backend: turbomind  # lmdeploy engine: turbomind (reported numbers) | pytorch
+    backend: auto  # auto (turbomind for InternVL when lmdeploy is installed, else hf) | turbomind | pytorch | hf
   nuscenes:  # open-loop L2 / collision (ST-P3 and UniAD), in-process on the nuscenes val split
     data_overrides: {}  # config overrides for the data source, e.g. {nuscenes: {version: v1.0-trainval}}
   waymoe2e:  # WOD-E2E RFS / ADE, in-process on the waymoe2e val split (RFS needs a 5 s trajectory_sampling)

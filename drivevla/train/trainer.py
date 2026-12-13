@@ -18,7 +18,7 @@ from typing import Optional
 import torch
 import numpy as np
 from hydra.utils import instantiate
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from drivevla.adapters import check_policy, collect_compute_parameter_dtypes, isolated_evaluation_state
 from drivevla.config.replay import config_digest, save_run_config
@@ -586,9 +586,12 @@ class Trainer:
                         continue
                     if next_micro < args.grad_accum:
                         scale = args.grad_accum / next_micro
+                        grad_buckets = {}
                         for parameter in self.clip_params:
                             if parameter.grad is not None:
-                                parameter.grad.mul_(scale)
+                                grad_buckets.setdefault((parameter.grad.device, parameter.grad.dtype), []).append(parameter.grad)
+                        for bucket in grad_buckets.values():
+                            torch._foreach_mul_(bucket, scale)
                     grad_norm = None
                     if args.grad_clip > 0:
                         grad_norm = torch.nn.utils.clip_grad_norm_(self.clip_params, args.grad_clip, foreach=True)
@@ -639,14 +642,19 @@ class Trainer:
         if grad_norm is not None:
             names.append("grad_norm")
             values.append((grad_norm.full_tensor() if hasattr(grad_norm, "full_tensor") else grad_norm).float())
-        stats = self.ctx.all_reduce_mean(torch.stack(values)).tolist()
+        raw_samples = float(window.get("input_samples", 0))
+        if getattr(self.ctx, "world_size", 1) > 1:
+            sample_tensor = torch.tensor(raw_samples, device=values[0].device, dtype=torch.float32)
+            reduced = self.ctx.all_reduce_mean(torch.stack([*values, sample_tensor])).tolist()
+            stats = reduced[:-1]
+            input_samples = reduced[-1] * self.ctx.world_size
+        else:
+            stats = torch.stack(values).tolist()
+            input_samples = raw_samples
         now = time.perf_counter()
         steps = max(self.global_step - window["step"], 1)
         elapsed = now - window["time"]
         waited = batches.wait_s - window["wait"]
-        input_samples = self.ctx.all_reduce_sum(
-            torch.tensor(float(window.get("input_samples", 0)), device=self.ctx.device)
-        ).item()
         window.update(time=now, wait=batches.wait_s, step=self.global_step, input_samples=0)
         if not self.ctx.is_main:
             return
@@ -867,41 +875,74 @@ class Trainer:
             return
         backbone = getattr(self.agent, "backbone", None)
         out_dir = vlm_dir(ckpt)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        backbone.model.save_pretrained(out_dir, state_dict=vlm_state, safe_serialization=True, max_shard_size="10GB")
-        saved = []
-        for preprocessor in (getattr(backbone, "processor", None), getattr(backbone, "tokenizer", None)):
-            if preprocessor is not None and all(preprocessor is not item for item in saved):
-                preprocessor.save_pretrained(out_dir)
-                saved.append(preprocessor)
-        source_vlm = (
-            getattr(self.agent, "vlm_path", None)
-            or OmegaConf.select(self.cfg, "agent.vlm_path", default=None)
-            or getattr(getattr(backbone.model, "config", None), "_name_or_path", None)
-        )
-        if source_vlm:
-            src_dir = Path(str(source_vlm)).expanduser()
-            if src_dir.is_dir():
-                for py_file in sorted(src_dir.glob("*.py")):
-                    dst = out_dir / py_file.name
-                    if not dst.exists():
-                        shutil.copy2(py_file, dst)
+        backup: Optional[Path] = None
+        if out_dir.exists():
+            backup = out_dir.with_name(f".{out_dir.name}.{os.getpid()}.old")
+            shutil.rmtree(backup, ignore_errors=True)
+            os.replace(out_dir, backup)
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            backbone.model.save_pretrained(out_dir, state_dict=vlm_state, safe_serialization=True, max_shard_size="10GB")
+            saved = []
+            for preprocessor in (getattr(backbone, "processor", None), getattr(backbone, "tokenizer", None)):
+                if preprocessor is not None and all(preprocessor is not item for item in saved):
+                    preprocessor.save_pretrained(out_dir)
+                    saved.append(preprocessor)
+            cfg = getattr(self, "cfg", None)
+            source_vlm = (
+                getattr(self.agent, "vlm_path", None)
+                or (OmegaConf.select(cfg, "agent.vlm_path", default=None) if cfg is not None else None)
+                or getattr(getattr(backbone.model, "config", None), "_name_or_path", None)
+            )
+            if source_vlm:
+                src_dir = Path(str(source_vlm)).expanduser()
+                if src_dir.is_dir():
+                    for py_file in sorted(src_dir.glob("*.py")):
+                        dst = out_dir / py_file.name
+                        if not dst.exists():
+                            shutil.copy2(py_file, dst)
+        except BaseException:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            if backup is not None and backup.exists():
+                os.replace(backup, out_dir)
+            raise
+        if backup is not None:
+            shutil.rmtree(backup, ignore_errors=True)
+
+    @staticmethod
+    def _link_or_copy_file(src, dst) -> None:
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copyfile(src, dst)
 
     def copy_ckpt(self, src: Path, dst: Path) -> None:
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
         try:
-            shutil.copyfile(src, tmp)
+            tmp.unlink(missing_ok=True)
+            self._link_or_copy_file(src, tmp)
             os.replace(tmp, dst)
         finally:
             tmp.unlink(missing_ok=True)
-        if vlm_dir(src).is_dir():
+        src_vlm = vlm_dir(src)
+        if src_vlm.is_dir():
             dst_vlm = vlm_dir(dst)
             tmp_vlm = dst.with_name(f".{dst_vlm.name}.{os.getpid()}.tmp")
+            old_vlm = dst.with_name(f".{dst_vlm.name}.{os.getpid()}.old")
             shutil.rmtree(tmp_vlm, ignore_errors=True)
-            shutil.copytree(vlm_dir(src), tmp_vlm)
-            shutil.rmtree(dst_vlm, ignore_errors=True)
-            os.replace(tmp_vlm, dst_vlm)
+            shutil.rmtree(old_vlm, ignore_errors=True)
+            try:
+                shutil.copytree(src_vlm, tmp_vlm, copy_function=self._link_or_copy_file)
+                if dst_vlm.exists():
+                    os.replace(dst_vlm, old_vlm)
+                os.replace(tmp_vlm, dst_vlm)
+            except BaseException:
+                shutil.rmtree(tmp_vlm, ignore_errors=True)
+                if not dst_vlm.exists() and old_vlm.exists():
+                    os.replace(old_vlm, dst_vlm)
+                raise
+            shutil.rmtree(old_vlm, ignore_errors=True)
 
     def prune_topk(self, val_loss: float, name: str) -> None:
         meta_path = self.output_dir / "best_checkpoints.json"

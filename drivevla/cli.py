@@ -34,6 +34,31 @@ def _activate_navsim_tree(navsim_tree: Optional[str]) -> Path:
     return ensure_devkit_on_path(navsim_tree)
 
 
+_NON_NAVSIM_LOADERS = {"waymoe2e", "nuscenes", "physicalai", "vqa"}
+
+
+def _with_default_split_for_non_navsim(overrides: Sequence[str]) -> List[str]:
+    """Supply a dummy NAVSIM split when composing non-NAVSIM data loaders without `train_test_split=`."""
+    items = list(overrides)
+    if any(item.lstrip("+").split("=", 1)[0].strip() == "train_test_split" for item in items):
+        return items
+    loader: Optional[str] = None
+    waymoe2e_flag = False
+    for item in items:
+        key, sep, val = item.lstrip("+").partition("=")
+        if not sep:
+            continue
+        key = key.strip()
+        val_norm = val.strip().strip("'\"").lower()
+        if key == "data_loader":
+            loader = val_norm
+        elif key == "waymoe2e" and val_norm in ("true", "1", "yes"):
+            waymoe2e_flag = True
+    if loader in _NON_NAVSIM_LOADERS or (loader in (None, "", "null", "none") and waymoe2e_flag):
+        return ["train_test_split=mini", *items]
+    return items
+
+
 def _compose_training_cfg(config_name: str, navsim_tree: Optional[str], overrides: Sequence[str]):
     from hydra import compose, initialize_config_dir
     from hydra.core.global_hydra import GlobalHydra
@@ -44,7 +69,7 @@ def _compose_training_cfg(config_name: str, navsim_tree: Optional[str], override
     if GlobalHydra.instance().is_initialized():
         GlobalHydra.instance().clear()
     with initialize_config_dir(config_dir=str(config_dir), version_base=None):
-        return compose(config_name=config_name, overrides=list(overrides))
+        return compose(config_name=config_name, overrides=_with_default_split_for_non_navsim(overrides))
 
 
 def _cmd_train(args: argparse.Namespace, extra: List[str]) -> int:

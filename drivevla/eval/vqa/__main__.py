@@ -18,14 +18,16 @@ BENCHES = ("drivelm", "lingoqa", "drivebench")
 def parse(argv):
     parser = argparse.ArgumentParser(prog="python -m drivevla.eval.vqa")
     parser.add_argument("bench", choices=BENCHES)
-    parser.add_argument("--model", required=True, help="InternVL checkpoint directory (HF format)")
+    parser.add_argument("--model", required=True, help="VLM checkpoint directory (HF format: InternVL or Qwen-VL)")
     parser.add_argument("--data", required=True, help="DriveLM / DriveBench question json, LingoQA val.parquet")
     parser.add_argument("--image-root", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--gpus", default=None, help="comma-separated GPU ids; default: all visible")
     parser.add_argument("--batch-size", type=int, default=None)
-    parser.add_argument("--backend", choices=("turbomind", "pytorch"), default="turbomind",
-                        help="lmdeploy engine; turbomind matches the reported numbers")
+    parser.add_argument("--max-new-tokens", type=int, default=None, help="override benchmark max_new_tokens")
+    parser.add_argument("--min-new-tokens", type=int, default=None, help="override benchmark min_new_tokens")
+    parser.add_argument("--backend", choices=("auto", "turbomind", "pytorch", "hf"), default="auto",
+                        help="inference backend: auto (turbomind for InternVL when lmdeploy is installed, else hf) | turbomind | pytorch | hf")
     parser.add_argument("--judge", default="wayveai/Lingo-Judge", help="LingoQA: Lingo-Judge classifier")
     parser.add_argument("--corruption", default="", help="DriveBench: image corruption, e.g. Fog or NoImage")
     parser.add_argument("--gpt", action="store_true", help="DriveBench: GPT score, reads OPENAI_API_KEY")
@@ -43,8 +45,10 @@ def main(argv=None) -> None:
         index, count = map(int, args.shard.split("/"))
         run_shard(
             args.out, index, samples[index::count],
-            model=args.model, system_prompt=bench.SYSTEM_PROMPT, max_new_tokens=bench.MAX_NEW_TOKENS,
-            min_new_tokens=bench.MIN_NEW_TOKENS, batch_size=args.batch_size or bench.BATCH_SIZE,
+            model=args.model, system_prompt=bench.SYSTEM_PROMPT,
+            max_new_tokens=args.max_new_tokens if args.max_new_tokens is not None else bench.MAX_NEW_TOKENS,
+            min_new_tokens=args.min_new_tokens if args.min_new_tokens is not None else bench.MIN_NEW_TOKENS,
+            batch_size=args.batch_size or bench.BATCH_SIZE,
             session_len=bench.SESSION_LEN, backend=args.backend,
         )
         return

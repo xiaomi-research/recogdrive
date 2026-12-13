@@ -58,7 +58,15 @@ def _checkpoint_check(cfg, checkpoint, views, default_views, report):
         report["errors"].append(f"Missing or empty checkpoint: {path}")
         return
     override = OmegaConf.select(cfg, "preflight.checkpoint_config")
-    recipe = Path(override) if override else path.parent / "code/hydra/config.yaml"
+    if override:
+        recipe = Path(override)
+    else:
+        from drivevla.config.replay import discover_run_config
+
+        try:
+            recipe = discover_run_config(path)
+        except FileNotFoundError:
+            recipe = path.parent / "code/hydra/config.yaml"
     saved = _read_recipe(recipe, "checkpoint", report, explicit=bool(override))
     if saved is not None:
         _compare_fields(cfg.agent, saved, _MODEL_FIELDS + _PLANNER_FIELDS, "checkpoint", report)

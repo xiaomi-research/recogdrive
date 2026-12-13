@@ -2,12 +2,12 @@
 
 Under FSDP2 the average is stored as DTensors with the parameters' sharding: averaging a shard gives the
 shard of the average, so an update is one fused lerp per rank with no communication, and resume state is
-saved sharded by DCP like the optimizer's. bf16 parameters (DDP) average into fp32, where decay-sized steps
-do not round away.
+saved sharded by DCP like the optimizer's. bf16 parameters (DDP) average into fp32 in bounded chunks,
+avoiding full-model temporary fp32 copies while preventing decay-sized steps from rounding away.
 """
 
 import contextlib
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import torch
 import torch.nn as nn
@@ -18,9 +18,22 @@ try:
 except ImportError:  # torch without FSDP2: no module holds gathered parameters
     FSDPModule = ()
 
+EMA_CHUNK_NUMEL = 1 << 24  # 64 MiB temporary fp32 buffer cap for bf16 -> fp32 averaging
+
 
 def local(tensor: torch.Tensor) -> torch.Tensor:
     return tensor.to_local() if hasattr(tensor, "to_local") else tensor
+
+
+def _foreach_copy_grouped(dsts: List[torch.Tensor], srcs: List[torch.Tensor]) -> None:
+    buckets: Dict[Tuple[torch.device, torch.dtype, torch.device, torch.dtype], Tuple[List[torch.Tensor], List[torch.Tensor]]] = {}
+    for dst, src in zip(dsts, srcs):
+        key = (dst.device, dst.dtype, src.device, src.dtype)
+        pair = buckets.setdefault(key, ([], []))
+        pair[0].append(dst)
+        pair[1].append(src)
+    for dst_bucket, src_bucket in buckets.values():
+        torch._foreach_copy_(dst_bucket, src_bucket)
 
 
 class EMA:
@@ -37,13 +50,26 @@ class EMA:
         self.average = get_ema_multi_avg_fn(decay)
         self.held: List[torch.Tensor] = []
 
+    @torch.no_grad()
     def update(self) -> None:
-        self.average([local(s) for s in self.shadow], [local(p).float() for p in self.params], None)
+        shadows: List[torch.Tensor] = []
+        values: List[torch.Tensor] = []
+        numel = 0
+        for s, p in zip(self.shadow, self.params):
+            lp = local(p)
+            if shadows and numel + lp.numel() > EMA_CHUNK_NUMEL:
+                self.average(shadows, values, None)
+                shadows, values, numel = [], [], 0
+            shadows.append(local(s))
+            values.append(lp if lp.dtype == torch.float32 else lp.float())
+            numel += lp.numel()
+        if shadows:
+            self.average(shadows, values, None)
 
     @torch.no_grad()
     def reset(self) -> None:
-        for p, s in zip(self.params, self.shadow):
-            local(s).copy_(local(p))
+        if self.params:
+            _foreach_copy_grouped([local(s) for s in self.shadow], [local(p) for p in self.params])
 
     @torch.no_grad()
     def swap(self) -> None:
@@ -55,13 +81,13 @@ class EMA:
             if isinstance(module, FSDPModule):
                 module.reshard()
         if self.held:
-            for p, held in zip(self.params, self.held):
-                local(p).copy_(held)
+            if self.params:
+                _foreach_copy_grouped([local(p) for p in self.params], self.held)
             self.held = []
         else:
             self.held = [local(p).clone() for p in self.params]
-            for p, s in zip(self.params, self.shadow):
-                local(p).copy_(local(s))
+            if self.params:
+                _foreach_copy_grouped([local(p) for p in self.params], [local(s) for s in self.shadow])
 
     @contextlib.contextmanager
     def swapped(self):

@@ -2,11 +2,12 @@
 Orthogonalized updates are scaled by 0.2 * sqrt(max(rows, cols)) to AdamW's update RMS (Moonlight, DMuon), so the
 learning rate and weight decay tuned for AdamW carry over.
 
-Same-shape matrices are orthogonalized as one batch. FSDP2 parameters are DTensor shards: weight decay,
-momentum and AdamW run on the local shards (optimizer state stays DTensor for sharded checkpoints). For the
-whole-matrix Newton-Schulz step, the shards of all matrices are packed into one buffer and all-gathered
-once; each rank orthogonalizes the matrices it owns, and one reduce-scatter returns every rank its rows of
-every result. Newton-Schulz runs in bf16, so exchanging bf16 is exact: the result matches one process.
+Same-shape matrices are orthogonalized lazily in bounded batches so temporary buffers never scale with the full
+model size. FSDP2 parameters are DTensor shards: weight decay, momentum and AdamW run on the local shards
+(optimizer state stays DTensor for sharded checkpoints). For multi-rank whole-matrix Newton-Schulz, shards are
+computed lazily one exchange round at a time and packed into one bf16 buffer; each rank orthogonalizes the
+matrices it owns, and one reduce-scatter returns every rank its rows of every result. Single-rank FSDP2
+(world_size == 1) takes a zero-communication local fast path with no gather/scatter buffers.
 
 Parameters kept in a lower precision (bf16 working weights under DDP) get an fp32 master copy in the optimizer
 state, as in DMuon: momentum, weight decay and updates are fp32 on the master, which is then written back to the
@@ -28,36 +29,78 @@ try:
 except ImportError:  # torch without public DTensor: no FSDP2 parameters either
     DTensor = Replicate = Shard = None
 
-EXCHANGE_ELEMENTS = 1 << 26  # full matrix elements per gather/scatter round (128 MiB in bf16)
+EXCHANGE_ELEMENTS = 1 << 26  # full matrix elements per gather/scatter or NS batch (128 MiB in bf16)
+
+
+def _foreach_mul_grouped(tensors: List[torch.Tensor], scalar: float) -> None:
+    buckets: Dict[Tuple[torch.device, torch.dtype], List[torch.Tensor]] = {}
+    for tensor in tensors:
+        buckets.setdefault((tensor.device, tensor.dtype), []).append(tensor)
+    for bucket in buckets.values():
+        torch._foreach_mul_(bucket, scalar)
+
+
+def _foreach_copy_grouped(dsts: List[torch.Tensor], srcs: List[torch.Tensor]) -> None:
+    buckets: Dict[Tuple[torch.device, torch.dtype, torch.device, torch.dtype], Tuple[List[torch.Tensor], List[torch.Tensor]]] = {}
+    for dst, src in zip(dsts, srcs):
+        key = (dst.device, dst.dtype, src.device, src.dtype)
+        pair = buckets.setdefault(key, ([], []))
+        pair[0].append(dst)
+        pair[1].append(src)
+    for dst_bucket, src_bucket in buckets.values():
+        torch._foreach_copy_(dst_bucket, src_bucket)
 
 
 def orthogonalize_via_newton_schulz(grad: torch.Tensor, steps: int = 5) -> torch.Tensor:
     """Newton-Schulz orthogonalization of a matrix, or of a batch of matrices in the last two dims."""
     # Keller Jordan Muon coefficients
     a, b, c = 3.4445, -4.7750, 2.0315
-    matrix = grad.to(dtype=torch.bfloat16 if grad.dtype != torch.float64 else grad.dtype)
+    work_dtype = torch.bfloat16 if grad.dtype != torch.float64 else grad.dtype
+    matrix = grad.to(dtype=work_dtype)
+    if matrix.numel() == 0:
+        return matrix if matrix.dtype == grad.dtype else matrix.to(dtype=grad.dtype)
+    if not matrix.is_contiguous():
+        matrix = matrix.contiguous()
     transposed = matrix.size(-2) > matrix.size(-1)
     if transposed:
         matrix = matrix.mT
     matrix = matrix / (matrix.norm(dim=(-2, -1), keepdim=True) + 1e-7)
-    for _ in range(steps):
-        gram = matrix @ matrix.mT
-        matrix = a * matrix + (b * gram + c * gram @ gram) @ matrix
+    if matrix.ndim == 3:
+        for _ in range(steps):
+            gram = torch.bmm(matrix, matrix.mT)
+            poly = torch.baddbmm(gram, gram, gram, beta=b, alpha=c)
+            matrix = torch.baddbmm(matrix, poly, matrix, beta=a, alpha=1.0)
+    elif matrix.ndim == 2:
+        for _ in range(steps):
+            gram = torch.mm(matrix, matrix.mT)
+            poly = torch.addmm(gram, gram, gram, beta=b, alpha=c)
+            matrix = torch.addmm(matrix, poly, matrix, beta=a, alpha=1.0)
+    else:
+        for _ in range(steps):
+            gram = matrix @ matrix.mT
+            matrix = a * matrix + (b * gram + c * gram @ gram) @ matrix
     if transposed:
         matrix = matrix.mT
-    return matrix.to(dtype=grad.dtype)
+    return matrix if matrix.dtype == grad.dtype else matrix.to(dtype=grad.dtype)
 
 
 def orthogonalize_all(matrices: List[torch.Tensor], steps: int) -> List[torch.Tensor]:
-    """Newton-Schulz with same-shape matrices stacked into one batch."""
+    """Newton-Schulz with same-shape matrices stacked into bounded batches."""
     out: List[Optional[torch.Tensor]] = [None] * len(matrices)
     by_shape: Dict[Tuple[int, ...], List[int]] = {}
     for index, matrix in enumerate(matrices):
         by_shape.setdefault(tuple(matrix.shape), []).append(index)
-    for indices in by_shape.values():
-        results = orthogonalize_via_newton_schulz(torch.stack([matrices[i] for i in indices]), steps)
-        for i, result in zip(indices, results):
-            out[i] = result
+    for shape, indices in by_shape.items():
+        elems = math.prod(shape) if shape else 1
+        chunk_len = max(1, EXCHANGE_ELEMENTS // max(elems, 1))
+        for start in range(0, len(indices), chunk_len):
+            chunk = indices[start:start + chunk_len]
+            if len(chunk) == 1:
+                out[chunk[0]] = orthogonalize_via_newton_schulz(matrices[chunk[0]], steps)
+            else:
+                results = orthogonalize_via_newton_schulz(torch.stack([matrices[i] for i in chunk]), steps)
+                for i, result in zip(chunk, results):
+                    out[i] = result
     return out
 
 
@@ -116,19 +159,13 @@ class Muon(Optimizer):
             self.adamw_step([p for p in params if p.ndim < 2], group)
             matrices = [p for p in params if p.ndim >= 2]
             decay = 1.0 - group["lr"] * group["weight_decay"]
-            for param in matrices:
-                if decay != 1.0:
-                    self.master(param).mul_(decay)
-            updates = [self.momentum_update(param, group) for param in matrices]
-            plain = [(p, u) for p, u in zip(matrices, updates) if not is_sharded(p)]
-            sharded = [(p, u) for p, u in zip(matrices, updates) if is_sharded(p)]
-            flat = [u.reshape(u.shape[0], -1) for _, u in plain]
-            for (param, _), result in zip(plain, orthogonalize_all(flat, group["ns_steps"])):
-                scale = update_scale(param, group.get("matched_adamw_rms", 0.2))
-                self.master(param).add_(result.reshape(param.shape), alpha=-group["lr"] * scale)
+            if decay != 1.0 and matrices:
+                _foreach_mul_grouped([self.master(param) for param in matrices], decay)
+            plain = [p for p in matrices if not is_sharded(p)]
+            sharded = [p for p in matrices if is_sharded(p)]
+            self._local_muon_step(plain, group)
             self.sharded_muon_step(sharded, group)
-            for param in params:
-                self.publish(param)
+            self._publish_all(params)
         return loss
 
     def master(self, param: torch.Tensor) -> torch.Tensor:
@@ -157,40 +194,110 @@ class Muon(Optimizer):
         if master is not None:
             local(param).copy_(local(master))
 
-    def momentum_update(self, param: torch.Tensor, group: dict) -> torch.Tensor:
+    def _publish_all(self, params: List[torch.Tensor]) -> None:
+        dsts: List[torch.Tensor] = []
+        srcs: List[torch.Tensor] = []
+        for param in params:
+            master = self.state[param].get("master")
+            if master is not None:
+                dsts.append(local(param))
+                srcs.append(local(master))
+        if dsts:
+            _foreach_copy_grouped(dsts, srcs)
+
+    def momentum_update(
+        self,
+        param: torch.Tensor,
+        group: dict,
+        out_dtype: Optional[torch.dtype] = None,
+    ) -> torch.Tensor:
         """Momentum on the local shard; returns the (Nesterov) update as a local tensor."""
         state = self.state[param]
         if "momentum_buffer" not in state:
             state["momentum_buffer"] = torch.zeros_like(param.grad, dtype=torch.float32)
-        grad, buffer = local(param.grad).float(), local(state["momentum_buffer"])
-        buffer.lerp_(grad, 1.0 - group["momentum"])
-        return grad.lerp(buffer, group["momentum"]) if group["nesterov"] else buffer
+        raw_grad = local(param.grad)
+        buffer = local(state["momentum_buffer"])
+        if raw_grad.dtype == torch.float32:
+            buffer.lerp_(raw_grad, 1.0 - group["momentum"])
+            update = raw_grad.lerp(buffer, group["momentum"]) if group["nesterov"] else buffer
+        else:
+            grad = raw_grad.float()
+            buffer.lerp_(grad, 1.0 - group["momentum"])
+            if group["nesterov"]:
+                grad.lerp_(buffer, group["momentum"])
+                update = grad
+            else:
+                update = buffer
+        if out_dtype is not None and update.dtype != out_dtype:
+            return update.to(dtype=out_dtype)
+        return update
 
-    def sharded_muon_step(self, items: List[Tuple[torch.Tensor, torch.Tensor]], group: dict) -> None:
+    def _local_muon_step(self, matrices: List[torch.Tensor], group: dict) -> None:
+        """Lazy per-shape-bucket momentum + Newton-Schulz + master update for local full matrices."""
+        if not matrices:
+            return
+        by_shape: Dict[Tuple[int, int, torch.dtype, torch.device], List[torch.Tensor]] = {}
+        for param in matrices:
+            local_p = local(param)
+            ns_dtype = torch.float64 if param.dtype == torch.float64 else torch.bfloat16
+            rows = local_p.shape[0]
+            cols = local_p.numel() // rows
+            by_shape.setdefault((rows, cols, ns_dtype, local_p.device), []).append(param)
+        lr = group["lr"]
+        ns_steps = group["ns_steps"]
+        rms = group.get("matched_adamw_rms", 0.2)
+        for (rows, cols, ns_dtype, _), bucket in by_shape.items():
+            chunk_len = max(1, EXCHANGE_ELEMENTS // max(rows * cols, 1))
+            for start in range(0, len(bucket), chunk_len):
+                chunk = bucket[start:start + chunk_len]
+                updates = [
+                    self.momentum_update(param, group, out_dtype=ns_dtype).reshape(rows, cols)
+                    for param in chunk
+                ]
+                if len(chunk) == 1:
+                    results = [orthogonalize_via_newton_schulz(updates[0], ns_steps)]
+                else:
+                    results = list(orthogonalize_via_newton_schulz(torch.stack(updates), ns_steps))
+                del updates
+                for param, result in zip(chunk, results):
+                    scale = update_scale(param, rms)
+                    target = self.master(param)
+                    target.add_(result.reshape_as(target), alpha=-lr * scale)
+                del results
+
+    def sharded_muon_step(self, items: List, group: dict) -> None:
         if not items:
             return
-        mesh = items[0][0].device_mesh
-        for param, _ in items:
+        first = items[0][0] if isinstance(items[0], tuple) else items[0]
+        mesh = first.device_mesh
+        for item in items:
+            param = item[0] if isinstance(item, tuple) else item
             placements = param.placements
             if placements[-1] != Shard(0) or not all(isinstance(p, Replicate) for p in placements[:-1]):
                 raise NotImplementedError(f"Muon expects FSDP2/HSDP row sharding, got {placements}")
         shard_group = mesh.get_group(mesh.ndim - 1)
-        rounds: List[List[Tuple[torch.Tensor, torch.Tensor]]] = [[]]
+        if dist.get_world_size(shard_group) == 1 and not isinstance(items[0], tuple):
+            self._local_muon_step(items, group)
+            return
+        rounds: List[List] = [[]]
         size = 0
         for item in items:
-            if rounds[-1] and size + item[0].numel() > EXCHANGE_ELEMENTS:
+            param = item[0] if isinstance(item, tuple) else item
+            if rounds[-1] and size + param.numel() > EXCHANGE_ELEMENTS:
                 rounds.append([])
                 size = 0
             rounds[-1].append(item)
-            size += item[0].numel()
+            size += param.numel()
         for batch in rounds:
             self.exchange_and_orthogonalize(batch, group, shard_group)
 
     def exchange_and_orthogonalize(self, items, group: dict, shard_group) -> None:
         rank, world = dist.get_rank(shard_group), dist.get_world_size(shard_group)
-        device = local(items[0][0]).device
-        rows = [param.shape[0] for param, _ in items]
-        cols = [param.numel() // param.shape[0] for param, _ in items]
+        params = [item[0] if isinstance(item, tuple) else item for item in items]
+        precomputed = [item[1] if isinstance(item, tuple) else None for item in items]
+        device = local(params[0]).device
+        rows = [param.shape[0] for param in params]
+        cols = [param.numel() // param.shape[0] for param in params]
         chunks = [math.ceil(r / world) for r in rows]  # FSDP2 splits rows like torch.chunk
         widths = [chunk * col for chunk, col in zip(chunks, cols)]
         offsets = [0]
@@ -199,26 +306,36 @@ class Muon(Optimizer):
         total = offsets[-1]
 
         send = torch.zeros(total, dtype=torch.bfloat16, device=device)
-        for i, (_, update) in enumerate(items):
+        for i, (param, maybe_update) in enumerate(zip(params, precomputed)):
+            update = maybe_update if maybe_update is not None else self.momentum_update(param, group, out_dtype=torch.bfloat16)
             send[offsets[i]:offsets[i] + update.numel()] = update.reshape(-1)
+            del update
         gathered = torch.empty(world * total, dtype=torch.bfloat16, device=device)
         dist.all_gather_into_tensor(gathered, send, group=shard_group)
+        del send
         gathered = gathered.view(world, total)
 
-        owned = [i for i in range(len(items)) if i % world == rank]
+        owned = [i for i in range(len(params)) if i % world == rank]
         fulls = [gathered[:, offsets[i]:offsets[i + 1]].reshape(world * chunks[i], cols[i])[:rows[i]] for i in owned]
         scatter = torch.zeros(world, total, dtype=torch.bfloat16, device=device)
         for i, result in zip(owned, orthogonalize_all(fulls, group["ns_steps"])):
-            padded = torch.zeros(world * chunks[i], cols[i], dtype=torch.bfloat16, device=device)
-            padded[:rows[i]] = result
-            scatter[:, offsets[i]:offsets[i + 1]] = padded.view(world, widths[i])
+            if rows[i] == world * chunks[i]:
+                scatter[:, offsets[i]:offsets[i + 1]] = result.reshape(world, widths[i])
+            else:
+                padded = torch.zeros(world * chunks[i], cols[i], dtype=torch.bfloat16, device=device)
+                padded[:rows[i]] = result
+                scatter[:, offsets[i]:offsets[i + 1]] = padded.view(world, widths[i])
+        del fulls, gathered
         mine = torch.empty(total, dtype=torch.bfloat16, device=device)
         dist.reduce_scatter_tensor(mine, scatter.view(-1), op=dist.ReduceOp.SUM, group=shard_group)
+        del scatter
 
-        for i, (param, _) in enumerate(items):
+        lr = group["lr"]
+        rms = group.get("matched_adamw_rms", 0.2)
+        for i, param in enumerate(params):
             target = self.master(param)
             result = mine[offsets[i]:offsets[i] + target.numel()].view_as(target)
-            target.add_(result, alpha=-group["lr"] * update_scale(param, group.get("matched_adamw_rms", 0.2)))
+            target.add_(result, alpha=-lr * update_scale(param, rms))
 
     def adamw_step(self, params: List[torch.Tensor], group: dict) -> None:
         if not params:
@@ -231,7 +348,8 @@ class Muon(Optimizer):
                 state["exp_avg_sq"] = torch.zeros_like(param.grad, dtype=torch.float32)
             if not torch.is_tensor(state.get("step")):  # also converts int steps of older checkpoints
                 state["step"] = torch.tensor(float(state.get("step", 0)), device=local(param).device)
-            grads.append(local(param.grad).float())
+            raw_grad = local(param.grad)
+            grads.append(raw_grad if raw_grad.dtype == torch.float32 else raw_grad.float())
             exp_avgs.append(local(state["exp_avg"]))
             exp_avg_sqs.append(local(state["exp_avg_sq"]))
             steps.append(state["step"])
