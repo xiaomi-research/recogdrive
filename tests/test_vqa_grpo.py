@@ -12,15 +12,15 @@ from torch.utils.data import Dataset
 
 from omegaconf import OmegaConf
 
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-from recogdrive.adapters.waymoe2e.reward import WaymoADEReward, WaymoRFSReward
-from recogdrive.data.mixture import MixtureDataset
-from recogdrive.data.navsim import NavsimSamples
-from recogdrive.data.vqa import VQADataset
-from recogdrive.data.waymoe2e import WaymoE2ECacheOnlyDataset
-from recogdrive.models.recogdrive.diffusion_planner import ReCogDriveDiffusionPlanner
-from recogdrive.train.args import TrainArgs
-from recogdrive.train.trainer import Trainer
+from drivevla.adapters.navsim.agent import ReCogDriveAgent
+from drivevla.adapters.waymoe2e.reward import WaymoADEReward, WaymoRFSReward
+from drivevla.data.mixture import MixtureDataset
+from drivevla.data.navsim import NavsimSamples
+from drivevla.data.vqa import VQADataset
+from drivevla.data.waymoe2e import WaymoE2ECacheOnlyDataset
+from drivevla.models.recogdrive.diffusion_planner import ReCogDriveDiffusionPlanner
+from drivevla.train.args import TrainArgs
+from drivevla.train.trainer import Trainer
 
 
 class TinySharedVLM(nn.Module):
@@ -230,7 +230,7 @@ def _waymo_reward(reward_type, cache_path, split="training"):
 
 
 def test_grpo_source_guards_allow_only_task_matched_planning_and_vqa_leaves(tmp_path):
-    pdm_module_name = "recogdrive.adapters.navsim.reward"
+    pdm_module_name = "drivevla.adapters.navsim.reward"
     pdm_type = type("PDMReward", (), {"__module__": pdm_module_name})
     pdm_module = ModuleType(pdm_module_name)
     pdm_module.PDMReward = pdm_type
@@ -374,7 +374,7 @@ def test_fit_sigterm_cancels_eval_waits_checkpoint_and_closes_resources(monkeypa
     trainer.build_optimizer = lambda: None
     trainer.train_loop = lambda: signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
     previous = signal.getsignal(signal.SIGTERM)
-    monkeypatch.setattr("recogdrive.train.trainer.parallelize", lambda *args: object())
+    monkeypatch.setattr("drivevla.train.trainer.parallelize", lambda *args: object())
 
     with pytest.raises(KeyboardInterrupt, match="received signal"):
         trainer.fit()

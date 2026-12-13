@@ -25,7 +25,7 @@ OUTPUT_DIR="${OUTPUT_DIR:-${NAVSIM_EXP_ROOT}/infer/$(basename "${CHECKPOINT}" .c
 torchrun --standalone --nproc_per_node="${GPUS}" \
   "${NAVSIM_DEVKIT_ROOT}/navsim/planning/script/run_recogdrive_infer.py" \
   agent=recogdrive_agent \
-  agent._target_=recogdrive.adapters.navsim.ReCogDriveAgent \
+  agent._target_=drivevla.adapters.navsim.ReCogDriveAgent \
   agent.vlm_path="${VLM_PATH}" \
   agent.cache_hidden_state=False \
   infer.checkpoint="${CHECKPOINT}" \

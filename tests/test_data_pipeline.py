@@ -3,9 +3,9 @@ import unittest
 import torch
 from torch.utils.data import Dataset
 
-from recogdrive.data.mixture import MixtureDataset
-from recogdrive.data.navsim import NavsimSamples
-from recogdrive.data.registry import WeightedDistributedSampler, collate, make_loader
+from drivevla.data.mixture import MixtureDataset
+from drivevla.data.navsim import NavsimSamples
+from drivevla.data.registry import WeightedDistributedSampler, collate, make_loader
 
 
 class _NavsimPair(Dataset):

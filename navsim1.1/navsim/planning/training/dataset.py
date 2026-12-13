@@ -17,7 +17,7 @@ from navsim.common.enums import BoundingBoxIndex, LidarIndex
 import numpy as np
 import math
 from navsim.visualization.camera import _transform_points_to_image, _rotation_3d_in_axis, _transform_annotations_to_camera
-from recogdrive.cache_io import dump_feature_target_to_pickle
+from drivevla.cache_io import dump_feature_target_to_pickle
 logger = logging.getLogger(__name__)
 
 

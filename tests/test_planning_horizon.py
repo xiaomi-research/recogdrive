@@ -3,8 +3,8 @@ import hashlib
 import pytest
 from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
 
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-from recogdrive.models.recogdrive.backbone import planning_system_prompt
+from drivevla.adapters.navsim.agent import ReCogDriveAgent
+from drivevla.models.recogdrive.backbone import planning_system_prompt
 
 
 def test_default_planning_prompt_keeps_main_text():

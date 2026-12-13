@@ -9,9 +9,9 @@ from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 from PIL import Image
 
-from recogdrive.cache_io import dump_feature_target_to_pickle
-from recogdrive.infer import visualize
-from recogdrive.navsim_preflight import check_navsim, run_preflight
+from drivevla.cache_io import dump_feature_target_to_pickle
+from drivevla.infer import visualize
+from drivevla.navsim_preflight import check_navsim, run_preflight
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def run(tmp_path):
     checkpoint.parent.mkdir()
     checkpoint.write_bytes(b"path check fixture")
     cfg = OmegaConf.create({
-        "agent": {"_target_": "recogdrive.adapters.navsim.ReCogDriveAgent", "cache_hidden_state": False,
+        "agent": {"_target_": "drivevla.adapters.navsim.ReCogDriveAgent", "cache_hidden_state": False,
                   "cam_type": "single", "vlm_type": "internvl", "vlm_size": "small", "dit_type": "small"},
         "navsim_log_path": str(logs), "sensor_blobs_path": str(sensors),
         "train_test_split": {"scene_filter": {"_target_": "navsim.common.dataclasses.SceneFilter",

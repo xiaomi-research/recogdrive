@@ -8,9 +8,9 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from recogdrive.eval.registry import SubprocessEvaluator
-from recogdrive.eval.navsim import NavsimEvaluator
-from recogdrive.infer import vlm_export_path
+from drivevla.eval.registry import SubprocessEvaluator
+from drivevla.eval.navsim import NavsimEvaluator
+from drivevla.infer import vlm_export_path
 from scripts.verify.navsim_eval import main as navsim_eval
 
 
@@ -95,7 +95,7 @@ def test_standalone_navhard_inherits_training_agent_and_reports_scorer_failure(t
         "    (out / 'scores.csv').write_text('token,extended_pdm_score\\nextended_pdm_score_combined,0.75\\n')\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr("recogdrive.eval.navsim.devkit_root", lambda: devkit)
+    monkeypatch.setattr("drivevla.eval.navsim.devkit_root", lambda: devkit)
     agent = {"vlm_type": "qwen", "vlm_path": "/trained/vlm", "cam_type": "multi",
              "sampling_method": "flow", "lora_rank": 128, "cameras": ["front", "front_left"],
              "front_short_side": 960, "side_short_side": 480, "vlm_max_length": 8704,

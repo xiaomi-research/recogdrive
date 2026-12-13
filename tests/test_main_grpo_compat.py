@@ -5,8 +5,8 @@ from types import MethodType, SimpleNamespace
 import torch
 from torch import nn
 
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-from recogdrive.models.recogdrive.diffusion_planner import (
+from drivevla.adapters.navsim.agent import ReCogDriveAgent
+from drivevla.models.recogdrive.diffusion_planner import (
     GRPOConfig,
     GRPORollout,
     ReCogDriveDiffusionPlanner,

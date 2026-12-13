@@ -90,7 +90,7 @@ class SceneLoader:
         self._sensor_blobs_path = sensor_blobs_path
         self._scene_filter = scene_filter
         self._sensor_config = sensor_config
-        self.load_image_path = load_image_path
+        self.load_image_path = bool(load_image_path or getattr(sensor_config, "load_image_path", False))
         
         self.token_to_log_file: Dict[str, str] = {}
         self._build_token_to_log_file()  # 构建 token_to_log_file 字典

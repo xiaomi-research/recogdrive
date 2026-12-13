@@ -42,4 +42,4 @@ if [[ -n "${TRAJ_RESULTS:-}" ]]; then
   args+=("traj_results=${TRAJ_RESULTS}")
 fi
 
-python -m recogdrive.data.cognitive "${args[@]}" "$@"
+python -m drivevla.data.cognitive "${args[@]}" "$@"

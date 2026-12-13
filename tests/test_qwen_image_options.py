@@ -6,10 +6,10 @@ from nuplan.planning.simulation.trajectory.trajectory_sampling import Trajectory
 from PIL import Image
 from transformers.feature_extraction_utils import BatchFeature
 
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent, prepare_vlm_inputs
-from recogdrive.data.registry import collate
-from recogdrive.models.recogdrive import backbone
-from recogdrive.models.recogdrive.utils import vqa_preprocess
+from drivevla.adapters.navsim.agent import ReCogDriveAgent, prepare_vlm_inputs
+from drivevla.data.registry import collate
+from drivevla.models.recogdrive import backbone
+from drivevla.models.recogdrive.utils import vqa_preprocess
 
 
 def test_qwen_resize_keeps_the_right_view_and_survives_mixed_batches(tmp_path):

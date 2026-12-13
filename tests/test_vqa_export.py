@@ -5,8 +5,8 @@ import torch
 from omegaconf import OmegaConf
 import transformers.modeling_utils as modeling_utils
 
-from recogdrive.eval.vqa import DriveLMEvaluator
-from recogdrive.eval.vqa import export
+from drivevla.eval.vqa import DriveLMEvaluator
+from drivevla.eval.vqa import export
 
 
 def test_lora_checkpoint_is_merged_from_cpu_copy_and_cached(tmp_path, monkeypatch):
@@ -103,7 +103,7 @@ def test_vqa_evaluator_routes_lora_through_export_and_keeps_regular_path(tmp_pat
     evaluator = DriveLMEvaluator(cfg, section, tmp_path)
     command = evaluator.command(tmp_path / "planner.ckpt", tmp_path / "eval", "epoch_1")
     boundary = command.index("--")
-    assert command[1:3] == ["-m", "recogdrive.eval.vqa.export"]
+    assert command[1:3] == ["-m", "drivevla.eval.vqa.export"]
     assert command[command.index("--cache-root") + 1] == str(tmp_path / ".vqa_exports")
     assert command[boundary + 1:boundary + 4] == ["drivelm", "--model", export.MODEL_TOKEN]
     assert command[boundary + 4:] == ["--out", str(tmp_path / "eval"), "--data", "questions.json",
@@ -117,8 +117,8 @@ def test_vqa_evaluator_routes_lora_through_export_and_keeps_regular_path(tmp_pat
     cfg.agent.lora_rank = 0
     regular = DriveLMEvaluator(cfg, section, tmp_path)
     regular_cmd = regular.command(tmp_path / "planner.ckpt", tmp_path / "eval", "epoch_1")
-    assert regular_cmd[1:3] == ["-m", "recogdrive.eval.vqa"]
-    assert "recogdrive.eval.vqa.export" not in regular_cmd
+    assert regular_cmd[1:3] == ["-m", "drivevla.eval.vqa"]
+    assert "drivevla.eval.vqa.export" not in regular_cmd
     assert export.CUDA_ENV not in regular.child_env()
 
 

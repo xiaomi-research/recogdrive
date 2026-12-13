@@ -213,7 +213,7 @@ class AgentInput:
                     sensor_blobs_path=sensor_blobs_path,
                     camera_dict=scene_dict_list[frame_idx]["cams"],
                     sensor_names=sensor_names,
-                    load_image_path=load_image_path,
+                    load_image_path=bool(load_image_path or sensor_config.load_image_path),
                 )
             )
 
@@ -513,7 +513,7 @@ class Scene:
                 sensor_blobs_path=sensor_blobs_path,
                 camera_dict=scene_dict_list[frame_idx]["cams"],
                 sensor_names=sensor_names,
-                load_image_path=load_image_path,
+                load_image_path=bool(load_image_path or sensor_config.load_image_path),
             )
 
             lidar = Lidar.from_paths(
@@ -599,7 +599,7 @@ class Scene:
                 sensor_blobs_path=sensor_blobs_path,
                 camera_dict=scene_dict_list[frame_idx]["cams"],
                 sensor_names=sensor_names,
-                load_image_path=load_image_path,
+                load_image_path=bool(load_image_path or sensor_config.load_image_path),
             )
 
             frame = Frame(
@@ -714,7 +714,7 @@ class Scene:
                 sensor_blobs_path=sensor_blobs_path,
                 camera_dict=frame_data["camera_dict"],
                 sensor_names=sensor_names,
-                load_image_path=load_image_path,
+                load_image_path=bool(load_image_path or sensor_config.load_image_path),
             )
 
             scene_frames.append(
@@ -803,6 +803,7 @@ class SensorConfig:
     cam_r2: Union[bool, List[int]]
     cam_b0: Union[bool, List[int]]
     lidar_pc: Union[bool, List[int]]
+    load_image_path: bool = False
 
     def get_sensors_at_iteration(self, iteration: int) -> List[str]:
         """
@@ -812,6 +813,8 @@ class SensorConfig:
         """
         sensors_at_iteration: List[str] = []
         for sensor_name, sensor_include in asdict(self).items():
+            if sensor_name == "load_image_path":
+                continue
             if isinstance(sensor_include, bool) and sensor_include:
                 sensors_at_iteration.append(sensor_name)
             elif isinstance(sensor_include, list) and iteration in sensor_include:
@@ -819,10 +822,15 @@ class SensorConfig:
         return sensors_at_iteration
 
     @classmethod
-    def build_all_sensors(cls, include: Union[bool, List[int]] = True) -> SensorConfig:
+    def build_all_sensors(
+        cls,
+        include: Union[bool, List[int]] = True,
+        load_image_path: bool = False,
+    ) -> SensorConfig:
         """
         Classmethod to load all sensors with the same specification.
         :param include: boolean or integers for sensors to include, defaults to True
+        :param load_image_path: store camera file paths instead of decoded image arrays, defaults to False
         :return: sensor configuration dataclass
         """
         return SensorConfig(
@@ -835,6 +843,7 @@ class SensorConfig:
             cam_r2=include,
             cam_b0=include,
             lidar_pc=include,
+            load_image_path=load_image_path,
         )
 
     @classmethod

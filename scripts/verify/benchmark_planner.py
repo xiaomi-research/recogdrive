@@ -438,7 +438,7 @@ def main():
         "torch_version": str(torch.__version__),
         "cuda_runtime": torch.version.cuda,
         "current_source_sha256": {
-            name: hashlib.sha256((ROOT / "recogdrive/models/recogdrive" / name).read_bytes()).hexdigest()
+            name: hashlib.sha256((ROOT / "drivevla/models/recogdrive" / name).read_bytes()).hexdigest()
             for name in ("diffusion_planner.py", "dit.py", "blocks/attention.py", "blocks/encoder.py",
                          "blocks/rmsnorm.py", "blocks/rope.py", "utils/lr_scheduler.py")
         },

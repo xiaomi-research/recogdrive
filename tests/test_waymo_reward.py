@@ -13,10 +13,10 @@ import torch
 from torch import nn
 from omegaconf import OmegaConf
 
-from recogdrive.adapters.waymoe2e.reward import WaymoADEReward, WaymoRFSReward
-from recogdrive.data.waymoe2e import WaymoE2ECacheOnlyDataset, waymoe2e_loader
-from recogdrive.eval.openloop import WaymoE2EEvaluator, pad_raters, rater_feedback_score, to_4hz
-from recogdrive.models.recogdrive.diffusion_planner import ReCogDriveDiffusionPlanner
+from drivevla.adapters.waymoe2e.reward import WaymoADEReward, WaymoRFSReward
+from drivevla.data.waymoe2e import WaymoE2ECacheOnlyDataset, waymoe2e_loader
+from drivevla.eval.openloop import WaymoE2EEvaluator, pad_raters, rater_feedback_score, to_4hz
+from drivevla.models.recogdrive.diffusion_planner import ReCogDriveDiffusionPlanner
 
 
 def _save(path: Path, value):
@@ -284,7 +284,7 @@ class WaymoRFSRewardTest(unittest.TestCase):
                 cfg = OmegaConf.create({"agent": {"grpo_waymo_dev_rfs": dev}})
                 evaluator = WaymoE2EEvaluator(cfg, OmegaConf.create({}), root)
                 evaluator.dataset, evaluator.loader = dataset, object()
-                with patch("recogdrive.adapters.predict", return_value={"frame_a": _candidates()[0].numpy()}):
+                with patch("drivevla.adapters.predict", return_value={"frame_a": _candidates()[0].numpy()}):
                     evaluator.during_training(trainer, None, "final")
                 result = json.loads((root / "eval" / "final" / f"waymoe2e_{prefix}metrics.json").read_text())
                 self.assertEqual(result[prefix + "rfs"], 9.0)

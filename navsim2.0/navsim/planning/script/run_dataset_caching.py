@@ -96,7 +96,37 @@ def main(cfg: DictConfig) -> None:
         for log_file, tokens_list in scene_loader.get_tokens_list_per_log().items()
     ]
 
+    from omegaconf import OmegaConf
+    from drivevla.cache_io import seal_cache_manifest, unseal_cache_manifest
+
+    if cfg.cache_path:
+        unseal_cache_manifest(Path(cfg.cache_path))
+
     _ = worker_map(worker, cache_features, data_points)
+    if cfg.cache_path:
+        hidden = bool(OmegaConf.select(cfg, "agent.cache_hidden_state", default=False))
+        cam_type = str(OmegaConf.select(cfg, "agent.cam_type", default="single") or "single")
+        cameras = OmegaConf.select(cfg, "agent.cameras", default=None)
+        if hidden or cam_type != "multi":
+            views = ["front"]
+        elif cameras:
+            views = [str(v) for v in cameras]
+        else:
+            from drivevla.adapters.navsim.features import NAVSIM_VIEWS
+
+            views = list(NAVSIM_VIEWS)
+        seal_cache_manifest(
+            Path(cfg.cache_path),
+            signature={
+                "dataset": "navsim",
+                "cache_hidden_state": hidden,
+                "cam_type": cam_type,
+                "views": views,
+                "vlm_type": OmegaConf.select(cfg, "agent.vlm_type", default=None) if hidden else None,
+                "horizon_s": float(OmegaConf.select(cfg, "agent.trajectory_sampling.time_horizon", default=4)),
+            },
+            metadata={"num_scenarios": len(scene_loader)},
+        )
     logger.info(f"Finished caching {len(scene_loader)} scenarios for training/validation dataset")
 
 

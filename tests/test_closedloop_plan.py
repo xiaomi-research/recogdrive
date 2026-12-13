@@ -15,7 +15,7 @@ from omegaconf import OmegaConf
 import pytest
 import torch
 
-from recogdrive.eval.closedloop import run
+from drivevla.eval.closedloop import run
 
 
 def _write(path, value):
@@ -66,6 +66,7 @@ def test_scene_or_aggregate_failure_never_publishes_success(tmp_path, failure):
         run(config, tmp_path)
     status = json.loads((tmp_path / "closedloop_run_status.json").read_text())
     assert not status["success"] and "error" in status
+    assert not (tmp_path / "drivevla_result.json").exists()
     assert not (tmp_path / "recogdrive_result.json").exists()
     if failure.startswith("scene"):
         assert all(stage["kind"] != "aggregate" for stage in status["stages"])
@@ -105,9 +106,9 @@ def test_multi_scene_cannot_count_the_same_result_twice(tmp_path):
 
 
 def test_plan_serialization_preserves_agent_and_expands_scene_output_paths(tmp_path, monkeypatch):
-    from recogdrive.eval.closedloop import HUGSIMEvaluator
+    from drivevla.eval.closedloop import HUGSIMEvaluator
 
-    monkeypatch.setattr("recogdrive.eval.closedloop.vlm_export_path", lambda _: None)
+    monkeypatch.setattr("drivevla.eval.closedloop.vlm_export_path", lambda _: None)
     monkeypatch.setattr(HUGSIMEvaluator, "_devkit_root", staticmethod(lambda: tmp_path))
     agent = {"_target_": "custom.Agent", "vlm_path": "/weights/base", "lora_rank": 4,
              "grpo": True, "cache_hidden_state": True, "trajectory_sampling": {"time_horizon": 5}}
@@ -142,7 +143,7 @@ def test_actual_standalone_cli_returns_nonzero_when_aggregator_fails(tmp_path):
         }}})
     config_path = tmp_path / "training.yaml"
     OmegaConf.save(cfg, config_path)
-    result = subprocess.run([sys.executable, "-m", "recogdrive.eval.closedloop",
+    result = subprocess.run([sys.executable, "-m", "drivevla.eval.closedloop",
         "--training-config", str(config_path), "--checkpoint", str(checkpoint), "--protocol", "hugsim",
         "--output-dir", str(tmp_path / "output")], capture_output=True, text=True, timeout=30)
     assert result.returncode != 0
@@ -156,8 +157,8 @@ def test_os_sigterm_training_cleanup_stops_real_evaluation_child(tmp_path):
         import torch
         from types import SimpleNamespace
         from omegaconf import OmegaConf
-        import recogdrive.train.trainer as trainer_module
-        from recogdrive.eval.registry import SubprocessEvaluator
+        import drivevla.train.trainer as trainer_module
+        from drivevla.eval.registry import SubprocessEvaluator
         root=pathlib.Path(sys.argv[1])
         evaluator=SubprocessEvaluator(OmegaConf.create({}),OmegaConf.create({}),root)
         evaluator.launch([sys.executable,'-c',

@@ -12,10 +12,10 @@ import torch
 from torch import nn
 from omegaconf import OmegaConf
 
-from recogdrive.eval.registry import SubprocessEvaluator
-from recogdrive.distributed.checkpoint import export_model_state
-from recogdrive.train.trainer import Trainer
-from recogdrive.models.recogdrive.diffusion_planner import GRPOConfig
+from drivevla.eval.registry import SubprocessEvaluator
+from drivevla.distributed.checkpoint import export_model_state
+from drivevla.train.trainer import Trainer
+from drivevla.models.recogdrive.diffusion_planner import GRPOConfig
 
 
 def test_single_candidate_cannot_produce_group_relative_advantages():

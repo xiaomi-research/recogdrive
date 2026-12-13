@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Serves a trained checkpoint to a closed-loop simulator (recogdrive.closedloop): SERVE=alpasim | hugsim | neuroncap.
+# Serves a trained checkpoint to a closed-loop simulator (drivevla.closedloop): SERVE=alpasim | hugsim | neuroncap.
 # The agent config is the training one; overrides go after the script, e.g.
 #   CHECKPOINT=.../epoch_0010.ckpt SERVE=neuroncap PORT=9000 bash scripts/infer/run_recogdrive_closedloop.sh agent.cameras=null
 set -euo pipefail
@@ -20,10 +20,10 @@ VLM_PATH="${VLM_PATH:-/path/to/internvl3_pretrain_model}"
 PORT="${PORT:-null}"
 HOST="${HOST:-127.0.0.1}"
 OUTPUT_DIR="${OUTPUT_DIR:-${NAVSIM_EXP_ROOT}/closedloop/${SERVE}}"  # hugsim: the episode directory holding its pipes
-PYTHON_BIN="${RECOGDRIVE_PYTHON:-python}"
+PYTHON_BIN="${DRIVEVLA_PYTHON:-${RECOGDRIVE_PYTHON:-python}}"
 AGENT_ARGS=(
   agent=recogdrive_agent
-  agent._target_=recogdrive.adapters.navsim.ReCogDriveAgent
+  agent._target_=drivevla.adapters.navsim.ReCogDriveAgent
   "agent.vlm_path=${VLM_PATH}"
   agent.cache_hidden_state=False
 )
@@ -34,7 +34,7 @@ if [[ -n "${AGENT_CONFIG_DIR:-}" ]]; then
   fi
   # The evaluator serializes the training agent, including model family, LoRA and horizon.
   AGENT_ARGS=(
-    "hydra.searchpath=[pkg://navsim.planning.script.config.common,file://${AGENT_CONFIG_DIR}]"
+    "hydra.searchpath=[pkg://navsim.planning.script.config.common,pkg://drivevla.config.hydra,file://${AGENT_CONFIG_DIR}]"
     agent=trained_agent
   )
 fi

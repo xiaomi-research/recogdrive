@@ -1,4 +1,4 @@
-# AlpaSim end-to-end challenge driver: recogdrive.closedloop.alpasim serving one trained checkpoint, offline.
+# AlpaSim end-to-end challenge driver: drivevla.closedloop.alpasim serving one trained checkpoint, offline.
 # Build from the repo root with an AlpaSim checkout (for its protos) and the weights in the build context:
 #   git clone https://github.com/NVlabs/alpasim docker/alpasim/alpasim
 #   docker/alpasim/weights/model.ckpt (and model_vlm/ if the VLM was trained), docker/alpasim/weights/vlm/ (base VLM)
@@ -19,7 +19,7 @@ COPY docker/alpasim/alpasim/src/grpc /tmp/alpasim/src/grpc
 COPY scripts/infer/build_alpasim_grpc.sh /tmp/build_alpasim_grpc.sh
 RUN bash /tmp/build_alpasim_grpc.sh /tmp/alpasim /opt/alpasim_grpc && rm -rf /tmp/alpasim /tmp/build_alpasim_grpc.sh
 
-COPY recogdrive recogdrive
+COPY drivevla drivevla
 COPY navsim1.1 navsim1.1
 COPY scripts scripts
 COPY docker/alpasim/weights weights

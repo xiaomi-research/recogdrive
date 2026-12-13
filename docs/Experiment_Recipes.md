@@ -89,7 +89,7 @@ SAMPLING_METHOD="$SAMPLE" MAX_EPOCHS=30 EXPERIMENT_NAME=exp4_navsim20_il LOG_FIL
 bash scripts/train/run_recogdrive_internvl3_waypoint_il_muon.sh "${EXP4[@]}"
 
 # PhysicalAI multi-view cache and 5-second IL.
-PYTHONPATH=navsim1.1:. python -m recogdrive.data.physicalai \
+PYTHONPATH=navsim1.1:. python -m drivevla.data.physicalai \
   --src /path/to/physicalai_download --out /path/to/physicalai_cache --views all
 PAI_VIEWS=multi MODEL_FAMILY=qwenvl3 SAMPLING_METHOD="$SAMPLE" MAX_EPOCHS=30 \
 PHYSICALAI_ROOT=/path/to/physicalai_cache VLM_PATH=/path/to/UniDriveVLA_Nusc_Base_Stage1 \
@@ -101,7 +101,7 @@ For Exp1/2 RL use `FROZEN`, the front cache, and that experiment's sampler. For 
 
 For NAVSIM 1.1 PDMS or NAVSIM 2.0 one-stage EPDMS scoring, pass `TRAINING_CONFIG=/path/to/run/code/hydra/config.yaml CHECKPOINT=/path/to/run/last.ckpt OUTPUT_DIR=/path/to/new_eval` to `scripts/evaluation/run_recogdrive_agent_pdm_score_evaluation_2b.sh` (1.1) or `scripts/evaluation/run_recogdrive_agent_epdms_navsim20.sh` (2.0) to inherit the exact trained model, camera, tile, LoRA and sampler settings. For 2.0 one-stage scoring, include at least two adjacent frames from the same log, with the requested camera files for both frames, so the evaluator can calculate extended comfort.
 
-Waymo and PhysicalAI use 5-second targets with online image encoding (`CACHE_HIDDEN_STATE=False`). When `action_norm_min`/`action_norm_max` are unset on >4-second horizons, the planner automatically uses highway-safe 5-second bounds (`[-5, -40, -π]` to `[150, 40, π]`) rather than clipping to NAVSIM's 4-second 65 m limit. To fit tighter dataset-exact bounds, run `PYTHONPATH=navsim1.1:. python -m recogdrive.data.action_norm --cache /path/to/cache --split training` and pass the printed `agent.action_norm_min`/`agent.action_norm_max` overrides for training and inherit them via `TRAINING_CONFIG` for evaluation. For Waymo, the paired multi-view IL and `WAYMO_DEV_RFS_RL=1` commands share the same model settings. RFS on the same official val used for RL is a development-set result. [Waymo IL and RL](Waymo_RL.md)
+Waymo and PhysicalAI use 5-second targets with online image encoding (`CACHE_HIDDEN_STATE=False`). When `action_norm_min`/`action_norm_max` are unset on >4-second horizons, the planner automatically uses highway-safe 5-second bounds (`[-5, -40, -π]` to `[150, 40, π]`) rather than clipping to NAVSIM's 4-second 65 m limit. To fit tighter dataset-exact bounds, run `PYTHONPATH=navsim1.1:. python -m drivevla.data.action_norm --cache /path/to/cache --split training` and pass the printed `agent.action_norm_min`/`agent.action_norm_max` overrides for training and inherit them via `TRAINING_CONFIG` for evaluation. For Waymo, the paired multi-view IL and `WAYMO_DEV_RFS_RL=1` commands share the same model settings. RFS on the same official val used for RL is a development-set result. [Waymo IL and RL](Waymo_RL.md)
 
 Run HUGSIM with the matching saved Hydra config and trained checkpoint, the official simulator environment, and scene assets. [Closed-loop evaluation](Closedloop_Evaluation.md)
 
@@ -121,7 +121,7 @@ Use the NAVSIM 2.0 test logs, matching sensor blobs/maps and the two-stage metri
 
 ## Cognitive VQA records and caches
 
-`recogdrive.data.vqa` now accepts both flat `{images, question, answer}` JSONL and the cognitive generator's `{image, conversations}` records. Alternating human/gpt pairs become independent training examples sharing the scene's images, with IDs `<scene-id>:<turn>`. Questions must be self-contained; full conversational-history supervision is not implemented. Image placeholders are supplied by preprocessing, so existing `<image>` placeholders are removed from conversation questions.
+`drivevla.data.vqa` now accepts both flat `{images, question, answer}` JSONL and the cognitive generator's `{image, conversations}` records. Alternating human/gpt pairs become independent training examples sharing the scene's images, with IDs `<scene-id>:<turn>`. Questions must be self-contained; full conversational-history supervision is not implemented. Image placeholders are supplied by preprocessing, so existing `<image>` placeholders are removed from conversation questions.
 
 Caches are namespaced by resolved data-source configuration, split, view and prompt settings; output timestamps do not invalidate annotations. VLM answers additionally include the question, image bytes, endpoint and model ID in their cache identity. Legacy token-only VLM caches are not reused. If an endpoint replaces weights under the same model ID, use a new model ID or a new output/cache directory. Run one generation job per shared cache/output directory; parallel jobs need separate directories.
 

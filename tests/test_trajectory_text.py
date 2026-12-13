@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from recogdrive.trajectory_text import parse_trajectory_text
+from drivevla.trajectory_text import parse_trajectory_text
 
 
 @pytest.mark.parametrize("wrapper", [

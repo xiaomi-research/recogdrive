@@ -34,13 +34,13 @@ Sources: [Waymo's released per-frame RFS implementation](https://github.com/waym
 
 ### Explicit RFS development experiment on official val (473)
 
-Convert the public training and official validation TFRecords with all views, then run 5-second IL on `training`. Use the same Bash session for both stages so they share the model, camera, LoRA, and sampling settings. Five-second waypoint models automatically default to highway-safe `[-5, -40, -π]` to `[150, 40, π]` normalization bounds; to compute exact dataset bounds instead, run `PYTHONPATH=navsim1.1:. python -m recogdrive.data.action_norm --cache "$WAYMOE2E_CACHE_PATH" --split training` and add the printed `agent.action_norm_min`/`agent.action_norm_max` overrides to `WAYMO_ARGS`.
+Convert the public training and official validation TFRecords with all views, then run 5-second IL on `training`. Use the same Bash session for both stages so they share the model, camera, LoRA, and sampling settings. Five-second waypoint models automatically default to highway-safe `[-5, -40, -π]` to `[150, 40, π]` normalization bounds; to compute exact dataset bounds instead, run `PYTHONPATH=navsim1.1:. python -m drivevla.data.action_norm --cache "$WAYMOE2E_CACHE_PATH" --split training` and add the printed `agent.action_norm_min`/`agent.action_norm_max` overrides to `WAYMO_ARGS`.
 
 ```bash
 export WAYMOE2E_CACHE_PATH=/path/to/waymo_multi_view_cache
-PYTHONPATH=navsim1.1:. python -m recogdrive.data.waymoe2e \
+PYTHONPATH=navsim1.1:. python -m drivevla.data.waymoe2e \
   --out "$WAYMOE2E_CACHE_PATH" --split training --views all /path/to/wod_e2e/training_*.tfrecord-*
-PYTHONPATH=navsim1.1:. python -m recogdrive.data.waymoe2e \
+PYTHONPATH=navsim1.1:. python -m drivevla.data.waymoe2e \
   --out "$WAYMOE2E_CACHE_PATH" --split val --views all /path/to/wod_e2e/val_*.tfrecord-*
 
 export NAVSIM_TREE=1.1 MODEL_FAMILY=qwenvl3 OPTIMIZER_TYPE=muon CACHE_HIDDEN_STATE=False GPUS=4

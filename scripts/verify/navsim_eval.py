@@ -12,17 +12,21 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from recogdrive.eval.navsim import NavsimEvaluator
+from drivevla.eval.navsim import NavsimEvaluator
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("training-config", "checkpoint", "metric-cache", "output-dir"):
+    for name in ("checkpoint", "metric-cache", "output-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--training-config", type=Path, default=None,
+                        help="Saved training config.yaml (auto-discovered next to --checkpoint when omitted)")
     parser.add_argument("--split", default="navhard_two_stage")
     parser.add_argument("--nproc", type=int, default=None)
     parser.add_argument("overrides", nargs="*")
     args = parser.parse_args(argv)
+
+    from drivevla.config.replay import discover_run_config, normalize_legacy_config, relocate_missing_assets
 
     locked = {"agent", "hydra.searchpath", "train_test_split", "metric_cache_path", "output_dir"}
     for override in args.overrides:
@@ -36,9 +40,11 @@ def main(argv=None) -> int:
     output = args.output_dir.expanduser().resolve()
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         parser.error("--output-dir must be a fresh or empty directory")
-    cfg = OmegaConf.load(args.training_config.expanduser())
+    resolved_config = discover_run_config(checkpoint, args.training_config)
+    cfg = normalize_legacy_config(OmegaConf.load(resolved_config))
     if not OmegaConf.is_dict(OmegaConf.select(cfg, "agent")):
         parser.error("--training-config must contain the saved Hydra agent configuration")
+    relocate_missing_assets(cfg.agent)
 
     section_data = {
         "split": args.split, "metric_cache_path": str(metric_cache), "overrides": args.overrides,

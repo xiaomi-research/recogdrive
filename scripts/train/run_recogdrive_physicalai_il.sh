@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export DATA_LOADER="${DATA_LOADER:-physicalai}"
 export PHYSICALAI_ROOT="${PHYSICALAI_ROOT:-${PHYSICALAI_CACHE_PATH:-}}"
 if [[ -z "${PHYSICALAI_ROOT}" ]]; then
-  echo "Set PHYSICALAI_ROOT or PHYSICALAI_CACHE_PATH to a cache built by python -m recogdrive.data.physicalai" >&2
+  echo "Set PHYSICALAI_ROOT or PHYSICALAI_CACHE_PATH to a cache built by python -m drivevla.data.physicalai" >&2
   exit 2
 fi
 

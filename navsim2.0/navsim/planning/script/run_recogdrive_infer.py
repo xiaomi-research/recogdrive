@@ -11,7 +11,7 @@ if str(REPO) not in sys.path:
 import hydra
 from omegaconf import DictConfig
 
-from recogdrive.infer import run
+from drivevla.infer import run
 
 CONFIG_PATH = "config/training"
 CONFIG_NAME = "default_training"

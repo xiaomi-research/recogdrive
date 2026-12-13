@@ -2,6 +2,12 @@ from typing import Tuple
 from pathlib import Path
 import logging
 import os
+import sys
+
+_REPO = Path(__file__).resolve().parents[4]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
 import hydra
 from hydra.utils import instantiate
 from omegaconf import DictConfig

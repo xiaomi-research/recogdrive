@@ -2,9 +2,9 @@
 import pytest
 from omegaconf import OmegaConf
 
-from recogdrive.data.nuscenes import nuscenes_loader
-from recogdrive.data.physicalai import physicalai_loader
-from recogdrive.data.vqa import vqa_loader
+from drivevla.data.nuscenes import nuscenes_loader
+from drivevla.data.physicalai import physicalai_loader
+from drivevla.data.vqa import vqa_loader
 
 
 @pytest.mark.parametrize("loader", [nuscenes_loader, physicalai_loader, vqa_loader])

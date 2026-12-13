@@ -5,11 +5,11 @@ from PIL import Image
 from types import SimpleNamespace
 from transformers.feature_extraction_utils import BatchFeature
 
-from recogdrive.adapters.navsim.agent import prepare_vlm_inputs
-from recogdrive.models.recogdrive.backbone import RecogDriveBackbone, planning_system_prompt, qwen_image_content
-from recogdrive.models.recogdrive.backbone import _flex_attention_mask_torch26
-from recogdrive.models.recogdrive.utils.internvl_preprocess import load_image
-from recogdrive.models.recogdrive.utils.vqa_preprocess import prepare_vqa_features
+from drivevla.adapters.navsim.agent import prepare_vlm_inputs
+from drivevla.models.recogdrive.backbone import RecogDriveBackbone, planning_system_prompt, qwen_image_content
+from drivevla.models.recogdrive.backbone import _flex_attention_mask_torch26
+from drivevla.models.recogdrive.utils.internvl_preprocess import load_image
+from drivevla.models.recogdrive.utils.vqa_preprocess import prepare_vqa_features
 
 
 @pytest.mark.parametrize("q_offset,kv_offset,query_length,kv_length", [(0, 0, 4, 4), (3, 0, 4, 7), (4, 2, 3, 5)])
@@ -104,7 +104,7 @@ def test_qwen_sizes_are_explicit_and_carry_actual_camera_order(tmp_path):
 
 @pytest.mark.parametrize("kind", ["single_path", "paths", "single_image", "images", "mixed"])
 def test_qwen_forward_passes_sizes_and_rejects_over_budget_prompts(monkeypatch, tmp_path, kind):
-    from recogdrive.models.recogdrive import backbone as module
+    from drivevla.models.recogdrive import backbone as module
 
     image = tmp_path / "view.jpg"
     Image.new("RGB", (1600, 900)).save(image)

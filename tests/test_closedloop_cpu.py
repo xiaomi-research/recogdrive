@@ -22,11 +22,11 @@ from nuplan.planning.simulation.trajectory.trajectory_sampling import Trajectory
 from omegaconf import OmegaConf
 from PIL import Image
 
-from recogdrive.adapters.template import EgoMLPPolicy
-from recogdrive.closedloop import COMMANDS, Driver
-from recogdrive.closedloop import neuroncap
-from recogdrive.data.nuscenes import CAMERAS, NuScenesDataset
-from recogdrive.eval.registry import SubprocessEvaluator
+from drivevla.adapters.template import EgoMLPPolicy
+from drivevla.closedloop import COMMANDS, Driver
+from drivevla.closedloop import neuroncap
+from drivevla.data.nuscenes import CAMERAS, NuScenesDataset
+from drivevla.eval.registry import SubprocessEvaluator
 
 ROOT = os.environ.get("NUSCENES_ROOT", "/data/yongkangli/datasets/nuscenes")
 
@@ -127,7 +127,7 @@ def check_neuroncap(dataset, driver):
 
 
 def check_tiles(dataset):
-    from recogdrive.adapters.navsim.agent import prepare_vlm_inputs
+    from drivevla.adapters.navsim.agent import prepare_vlm_inputs
 
     features, _, _ = dataset[0]
     in_memory = dict(features, camera_paths=[(v, Image.open(p)) for v, p in features["camera_paths"]])
@@ -154,7 +154,7 @@ def test_qwen_accepts_one_rendered_pil_image(monkeypatch):
 
     from transformers.feature_extraction_utils import BatchFeature
 
-    from recogdrive.models.recogdrive import backbone
+    from drivevla.models.recogdrive import backbone
 
     rendered = Image.new("RGB", (32, 18), "white")
 
@@ -186,7 +186,7 @@ def test_hugsim_policy_failure_notifies_reader_and_never_blocks(tmp_path, simula
     os.mkfifo(plan_pipe)
     reader = os.open(plan_pipe, os.O_RDONLY | os.O_NONBLOCK) if simulator_reader else None
     code = (
-        "import sys\nfrom types import SimpleNamespace\nfrom recogdrive.closedloop import hugsim\n"
+        "import sys\nfrom types import SimpleNamespace\nfrom drivevla.closedloop import hugsim\n"
         "def fail(*args): raise RuntimeError('expected policy failure')\n"
         "hugsim.plan=fail\nhugsim.serve(object(),0,SimpleNamespace(output_dir=sys.argv[1]))\n"
     )
@@ -217,7 +217,7 @@ def test_hugsim_policy_failure_notifies_reader_and_never_blocks(tmp_path, simula
 
 @pytest.mark.skipif(os.name != "posix", reason="HUGSIM uses POSIX FIFOs")
 def test_hugsim_refuses_existing_regular_file_without_overwriting(tmp_path):
-    from recogdrive.closedloop import hugsim
+    from drivevla.closedloop import hugsim
 
     existing = tmp_path / "obs_pipe"
     existing.write_bytes(b"preserve this file")

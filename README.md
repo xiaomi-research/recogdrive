@@ -30,7 +30,9 @@ International Conference on Learning Representation (ICLR), 2026
 
 
 ## Updates
-- [ ] Release Bench2Drive, DriveLM, NAVSIM2.0, Drivebench evaluation frameworks
+- [x] Release Unified Training & Evaluation CLI (`python -m drivevla`), Automatic Checkpoint Replay, Fail-Fast Contracts & Sealed Cache Manifests
+- [x] Release NAVSIM 2.0, DriveLM, LingoQA, DriveBench, Waymo WOD-E2E, PhysicalAI-AV & Closed-Loop Evaluators (AlpaSim, HUGSIM, NeuroNCAP, Odyssey, NavSafe-∞)
+- [ ] Release Bench2Drive evaluation framework
 - [x] Release Paper
 - [x] Release Full Models and Training/Evaluation Framework
 - [x] Release Full Driving QA Datasets
@@ -42,6 +44,7 @@ International Conference on Learning Representation (ICLR), 2026
 - [Table of Contents](#table-of-contents)
 - [Abstract](#abstract)
 - [Getting Started](#getting-started)
+- [Unified Training & Evaluation Framework](#unified-training--evaluation-framework)
 - [Checkpoint](#checkpoint)
 - [Driving Pretraining Datasets](#driving-pretraining-datasets)
 - [Qualitative Results on NAVSIM Navtest](#qualitative-results-on-navsim-navtest)
@@ -65,6 +68,7 @@ Recent studies have explored leveraging the world knowledge and cognitive capabi
 - [Download NAVSIM datasets following official instruction](https://github.com/autonomousvision/navsim/blob/main/docs/install.md)
 - [Preparation of ReCogDrive environment](docs/Installation.md)
 - [ReCogDrive Training and Evaluation](docs/Train_Eval.md)
+- [Experiment Recipes (Exp1–5 IL/RL, Waymo, PhysicalAI, VQA)](docs/Experiment_Recipes.md)
 - [Refactor recipes, supported paths and validation status](docs/Refactor_Iteration.md)
 - [main compatibility comparison and evidence scope](docs/Main_Compatibility.md)
 - [2026-10-04 repo engineering closeout](docs/Repo_Completion.md)
@@ -72,6 +76,59 @@ Recent studies have explored leveraging the world knowledge and cognitive capabi
 - [Waymo 强化训练配方与标签要求](docs/Waymo_RL.md)
 - [闭环模拟器评估编排](docs/Closedloop_Evaluation.md)
 - [原始七项需求、专项验收与源码证据终版](docs/Requirements_Acceptance_Final.md)
+
+## Unified Training & Evaluation Framework
+
+ReCogDrive provides a unified top-level CLI (`python -m drivevla` / `recogdrive`) that consolidates multi-dataset training, multi-benchmark evaluation, closed-loop serving, and cache sealing while remaining 100% compatible with all existing `scripts/train/*.sh` and `scripts/evaluation/*.sh` launchers (zero numerical or accuracy drift):
+
+- **YAML/Hydra Training & Automatic Checkpoint Replay (`drivevla/config/replay.py`)**: Keep native YAML/Hydra configs & overrides (no Python-hardcoded recipes); both NAVSIM trees inherit shared defaults from `drivevla/config/hydra/drivevla_base.yaml`. Every training run atomically writes a resolved `config.yaml` and `compute_parameter_dtypes` alongside its checkpoints; evaluation, inference, and closed-loop serving auto-discover it, lock architectural & `action_norm` fields, relocate missing cross-machine `vlm_path`, and support multi-seed `mean ± std`, `--ensemble`, and `tools/soup_checkpoints.py`.
+- **Unified Multi-Benchmark Evaluation & Deterministic Sharding (`drivevla/eval/{runner,sharding,navsim,odyssey,closedloop}.py`)**: One evaluator layer serves both in-training hooks (wrapped in `isolated_evaluation_state` so eval never perturbs training RNG) and standalone CLI runs across 12 benchmarks—with lock-free Parquet/JSONL sharding, zero-tolerance coverage merge, deterministic `PYTHONHASHSEED` NAVSIM scoring, and unified `summary.{json,md}` reports.
+- **Fail-Fast Contracts, Operational Safety & Sealed Cache Manifests (`drivevla/contract.py`, `drivevla/cache_io.py`, `drivevla/train/runtime_ops.py`)**: Static startup validation catches horizon, view, `action_norm`, RL reward, and checkpoint mismatches before loading multi-GB VLM weights; `StepWatchdog`, `faulthandler`, DCP pruning (`keep_last_n_resume`), and optional `keep_last_n_epoch_ckpts` harden multi-node training; cache builders atomically seal `manifest.yaml`.
+- **Driving Data Engineering & Sharded LMDB (`drivevla/data/{anti_leakage,camera_rectification,plausibility,local_mirror,lmdb_store}.py`)**: Supports NuRec/AlpaSim clip exclusion, f-theta fisheye & Brown-Conrady pinhole rectification, pure-NumPy physical plausibility filtering, sharded LMDB with embedded JPEG bytes, lazy per-view decoding, Linux `madvise` readahead, and cross-process `flock` NFS→NVMe Copy-on-Read mirroring (`local_cache_dir` / `RECOGDRIVE_LOCAL_CACHE_DIR`).
+- **Lightweight Visualization & 4-Gate Parity Tools (`drivevla/vis/report.py`, `tools/verify.py`)**: Day-0 calibration back-projection sanity checks (`render_calib_check`), headless post-eval Worst-K HTML failure dashboards (`generate_worst_k_html`), optional Rerun `.rrd` export, 4-gate zero-drift verification (`tools/verify.py`), pinned Odyssey / NavSafe-∞ templates under `configs/eval/`, and ablation tracking in [docs/research_logs.md](docs/research_logs.md).
+
+### Quick Start
+
+```bash
+# 1. Unified training from YAML/Hydra configs + overrides (single GPU or multi-GPU torchrun)
+torchrun --nproc_per_node=8 -m drivevla train \
+  agent=recogdrive_agent data_loader=physicalai \
+  agent.vlm_path=/path/to/qwen3vl \
+  physicalai.root=/path/to/pai_cache
+
+# 2. Unified standalone evaluation (auto-replays config.yaml next to checkpoint)
+python -m drivevla eval \
+  --checkpoint /path/to/run/best-EMA.ckpt \
+  --benchmarks navsim,physicalai,drivelm \
+  --output-dir /path/to/eval_out \
+  evaluator.metric_cache_path=/path/to/metric_cache \
+  evaluator.vqa.data=/path/to/drivelm.json
+
+# 3. Multi-seed evaluation (mean ± std; add --ensemble for trajectory averaging) & Model Soup
+python -m drivevla eval \
+  --checkpoint /exp/seed0/best-EMA.ckpt /exp/seed1/best-EMA.ckpt /exp/seed2/best-EMA.ckpt \
+  --benchmarks navsim,waymoe2e \
+  --output-dir /exp/eval_3seeds
+python tools/soup_checkpoints.py --inputs /exp/epoch_0008.ckpt /exp/epoch_0009.ckpt --output /exp/soup.ckpt
+
+# 4. Serve closed-loop simulator, pack sharded LMDB, or verify LMDB-vs-GZ parity
+python -m drivevla serve --checkpoint /path/to/best-EMA.ckpt --protocol alpasim --port 6789
+python -m drivevla cache pack-lmdb --src /path/to/legacy_gz_cache --dst /path/to/sharded_lmdb_cache
+python tools/verify.py --check lmdb-vs-gz --gz-split /path/to/gz/training --lmdb-split /path/to/lmdb/training
+```
+
+### Supported Benchmarks
+
+| Category | Benchmark (`--benchmarks`) | Primary Metrics | Execution Mode |
+| :--- | :--- | :--- | :--- |
+| **Open-Loop / Pseudo-Closed-Loop** | `navsim` (1.1 / 2.0) | PDMS (`navtest`), Two-Stage EPDMS (`navhard_two_stage`, `navsafe_two_stage`) | Official devkit subprocess (or live GPU generation + CPU replay) |
+| **Open-Loop** | `nuscenes` | L2 & Collision @ 1/2/3 s (ST-P3 & UniAD) | In-process shared GPU |
+| **Open-Loop** | `waymoe2e` | Rater Feedback Score (RFS), ADE @ 3/5 s | In-process shared GPU |
+| **Open-Loop** | `physicalai` | L2 @ 1/2/3 s, ADE, FDE | In-process shared GPU |
+| **Driving VQA** | `drivelm`, `lingoqa`, `drivebench` | GPT-Score, Lingo-Judge, DriveBench Avg. | Official `lmdeploy` subprocess (auto-merges LoRA if present) |
+| **Closed-Loop (3DGS / NuRec / Safety)** | `alpasim`, `hugsim`, `neuroncap`, `odyssey`, `navsafe` | AlpaSim Score, HD-Score / RC, NCAP Score, RouteDS, NavSafe DS/SR | Isolated official simulator subprocess + auto-replayed policy |
+
+See [ReCogDrive Training and Evaluation](docs/Train_Eval.md) for detailed configuration, legacy script compatibility, and cache manifest options.
 
 ## Checkpoint
 

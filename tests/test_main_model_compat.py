@@ -29,7 +29,7 @@ try:
 except ImportError:
     torch._dynamo = None
 
-from recogdrive.models.recogdrive.diffusion_planner import (
+from drivevla.models.recogdrive.diffusion_planner import (
     ReCogDriveDiffusionPlanner,
     make_recogdrive_config,
 )

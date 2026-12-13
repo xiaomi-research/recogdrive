@@ -3,7 +3,7 @@ import unittest
 
 import torch
 
-from recogdrive.models.recogdrive.utils.lr_scheduler import WarmupCosLR
+from drivevla.models.recogdrive.utils.lr_scheduler import WarmupCosLR
 
 
 class RecipeCompatibilityTests(unittest.TestCase):

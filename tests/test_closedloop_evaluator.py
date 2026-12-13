@@ -11,8 +11,8 @@ import time
 import pytest
 from omegaconf import OmegaConf
 
-from recogdrive.eval import EVALUATORS
-from recogdrive.eval.closedloop import HUGSIMEvaluator, _probe_ready, run
+from drivevla.eval import EVALUATORS
+from drivevla.eval.closedloop import HUGSIMEvaluator, _probe_ready, run
 
 
 def _free_port():
@@ -55,7 +55,7 @@ def _write_result(value):
 @pytest.mark.parametrize("name", ["neuroncap", "hugsim", "alpasim"])
 def test_closedloop_evaluators_are_registered_as_subprocess_evaluators(name):
     assert name in EVALUATORS
-    assert issubclass(EVALUATORS[name], __import__("recogdrive.eval.registry", fromlist=["SubprocessEvaluator"])
+    assert issubclass(EVALUATORS[name], __import__("drivevla.eval.registry", fromlist=["SubprocessEvaluator"])
                       .SubprocessEvaluator)
 
 
@@ -79,7 +79,7 @@ def test_policy_readiness_uses_the_protocol_health_probe(tmp_path):
                 pass
         HTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
     """).replace("PORT", str(port))
-    from recogdrive.eval.closedloop import _start, _stop_owned, _wait_ready
+    from drivevla.eval.closedloop import _start, _stop_owned, _wait_ready
 
     process = _start([sys.executable, "-c", script], os.environ.copy(), tmp_path / "policy.log")
     try:
@@ -91,7 +91,7 @@ def test_policy_readiness_uses_the_protocol_health_probe(tmp_path):
 
 
 def test_policy_exit_before_readiness_is_reported_and_owned_process_is_stopped(tmp_path):
-    from recogdrive.eval.closedloop import _start, _stop_owned, _wait_ready
+    from drivevla.eval.closedloop import _start, _stop_owned, _wait_ready
 
     process = _start([sys.executable, "-c", "raise SystemExit(9)"], os.environ.copy(), tmp_path / "policy.log")
     time.sleep(0.1)
@@ -158,7 +158,7 @@ def test_missing_or_nonfinite_official_metrics_fail(tmp_path, result, expected):
 
 
 def test_hugsim_output_is_collected_through_subprocess_evaluator_lifecycle(tmp_path, monkeypatch):
-    import recogdrive.eval.closedloop as closedloop
+    import drivevla.eval.closedloop as closedloop
 
     monkeypatch.setattr(closedloop, "vlm_export_path", lambda _: None)
     monkeypatch.setattr(HUGSIMEvaluator, "_devkit_root", staticmethod(lambda: tmp_path))
@@ -181,7 +181,7 @@ def test_hugsim_output_is_collected_through_subprocess_evaluator_lifecycle(tmp_p
 
 
 def test_hugsim_base_config_is_copied_and_run_output_isolated(tmp_path, monkeypatch):
-    import recogdrive.eval.closedloop as closedloop
+    import drivevla.eval.closedloop as closedloop
 
     monkeypatch.setattr(closedloop, "vlm_export_path", lambda _: None)
     monkeypatch.setattr(HUGSIMEvaluator, "_devkit_root", staticmethod(lambda: tmp_path))
@@ -216,7 +216,7 @@ def test_hugsim_base_config_is_copied_and_run_output_isolated(tmp_path, monkeypa
 
 
 def test_standalone_mode_routes_saved_checkpoint_through_configured_hugsim_command(tmp_path, monkeypatch):
-    import recogdrive.eval.closedloop as closedloop
+    import drivevla.eval.closedloop as closedloop
 
     monkeypatch.setattr(closedloop, "vlm_export_path", lambda _: None)
     monkeypatch.setattr(HUGSIMEvaluator, "_devkit_root", staticmethod(lambda: tmp_path))
@@ -249,7 +249,7 @@ def test_standalone_mode_routes_saved_checkpoint_through_configured_hugsim_comma
 
 
 def test_alpasim_and_neuroncap_official_text_artifacts_keep_metric_names(tmp_path):
-    from recogdrive.eval.closedloop import _official_values
+    from drivevla.eval.closedloop import _official_values
 
     text = tmp_path / "metrics_results.txt"
     text.write_text("collision_at_fault: mean=0.25 std=0.1\noffroad: mean=0.0 std=0.0\n")
@@ -264,7 +264,7 @@ def test_alpasim_and_neuroncap_official_text_artifacts_keep_metric_names(tmp_pat
 
 
 def test_neuroncap_default_maps_episode_score_without_misreporting_collision_flag(tmp_path):
-    from recogdrive.eval.closedloop import DEFAULT_METRICS, _official_values
+    from drivevla.eval.closedloop import DEFAULT_METRICS, _official_values
 
     result = tmp_path / "metrics.json"
     result.write_text(json.dumps({"ncap_score": 2.111, "any_collide@0.0s": True}))

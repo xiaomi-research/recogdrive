@@ -6,8 +6,8 @@ import pytest
 from omegaconf import OmegaConf
 from PIL import Image
 
-from recogdrive.data import cognitive
-from recogdrive.data.vqa import VQADataset
+from drivevla.data import cognitive
+from drivevla.data.vqa import VQADataset
 
 
 def configure_cache(monkeypatch, tmp_path):

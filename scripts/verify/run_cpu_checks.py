@@ -91,7 +91,7 @@ def main():
              f"hydra.run.dir={inference}"], directory, "infer")
         predictions = json.loads((inference / "predictions.json").read_text(encoding="utf-8"))
         sys.path[:0] = paths
-        from recogdrive.data.nuscenes import NuScenesDataset
+        from drivevla.data.nuscenes import NuScenesDataset
         dataset = NuScenesDataset(dataset_root, "v1.0-mini", "val", 8, [])
         expected = set(dataset.index)
         if set(predictions) != expected or not all(

@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 
-from recogdrive.distributed.parallelize import cast_managed_parameters, replicated_params
+from drivevla.distributed.parallelize import cast_managed_parameters, replicated_params
 
 
 def test_fsdp_master_cast_includes_frozen_managed_parameters():

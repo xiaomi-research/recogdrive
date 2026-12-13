@@ -8,11 +8,11 @@ import torch
 import torch.distributed as dist
 from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
 
-import recogdrive.adapters.navsim.reward as reward_module
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-from recogdrive.distributed.checkpoint import export_model_state
-from recogdrive.infer import load_weights, vlm_export_path
-from recogdrive.train.trainer import Trainer
+import drivevla.adapters.navsim.reward as reward_module
+from drivevla.adapters.navsim.agent import ReCogDriveAgent
+from drivevla.distributed.checkpoint import export_model_state
+from drivevla.infer import load_weights, vlm_export_path
+from drivevla.train.trainer import Trainer
 
 
 def test_initialize_rejects_wrong_planner_size_before_changing_weights(tmp_path):

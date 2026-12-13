@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 import torch
 
-from recogdrive.distributed.parallelize import compile_blocks
-from recogdrive.models.recogdrive.dit import LightningDiTBlock
+from drivevla.distributed.parallelize import compile_blocks
+from drivevla.models.recogdrive.dit import LightningDiTBlock
 
 
 def test_planner_import_does_not_compile_or_start_worker_pool():
@@ -16,7 +16,7 @@ import sys
 from unittest.mock import patch
 import torch
 with patch("torch.compile", side_effect=AssertionError("implicit compilation")):
-    from recogdrive.models.recogdrive.dit import FinalLayer, LightningDiTBlock
+    from drivevla.models.recogdrive.dit import FinalLayer, LightningDiTBlock
 assert "torch._inductor.async_compile" not in sys.modules
 '''
     env = os.environ.copy()

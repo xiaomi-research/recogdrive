@@ -13,11 +13,11 @@ import numpy as np
 import torch
 from navsim.planning.training.dataset import dump_feature_target_to_pickle
 
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-from recogdrive.adapters.waymoe2e.reward import WaymoRFSReward
-from recogdrive.data.waymoe2e import WaymoE2ECacheOnlyDataset
-from recogdrive.train.args import TrainArgs
-from recogdrive.train.trainer import Trainer
+from drivevla.adapters.navsim.agent import ReCogDriveAgent
+from drivevla.adapters.waymoe2e.reward import WaymoRFSReward
+from drivevla.data.waymoe2e import WaymoE2ECacheOnlyDataset
+from drivevla.train.args import TrainArgs
+from drivevla.train.trainer import Trainer
 
 ROOT = Path(__file__).resolve().parents[1]
 

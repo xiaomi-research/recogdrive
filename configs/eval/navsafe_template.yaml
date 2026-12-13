@@ -1,0 +1,53 @@
+# Official NavSafe-Infinity Closed-Loop Safety Evaluation Template for ReCogDrive
+#
+# ReCogDrive's `NavSafeEvaluator` (drivevla/eval/closedloop.py) validates the replayed
+# checkpoint config, emits an isolated inference agent YAML, and invokes the official
+# NavSafe-Infinity simulator runner (`policy_owned_by_simulator: true`).
+#
+# Recommended Upstream Provenance (pin the exact commit in your cluster deployment):
+#   upstream_repo: https://github.com/autonomousvision/navsim  # NavSafe-Infinity official repo/branch
+#   pinned_commit: "<SET_EXACT_40_CHAR_GIT_SHA>"
+#
+# Usage (two-stage NAVSIM 2.0 NavSafe + official closed-loop NavSafe-Infinity together):
+#   python -m drivevla eval \
+#     --checkpoint /path/to/run/best-EMA.ckpt \
+#     --benchmarks navsim,navsafe \
+#     --navsim-tree 2.0 \
+#     --output-dir /path/to/eval_navsafe \
+#     evaluator.split=navsafe_two_stage \
+#     evaluator.metric_cache_path=/path/to/navsafe_metric_cache \
+#     "evaluator.navsafe.simulator_command=[python,/path/to/navsafe/run_eval.py,--agent-yaml,{agent_yaml},--output-dir,{output_dir}]"
+
+provenance:
+  benchmark: navsafe
+  upstream_repo: "https://github.com/autonomousvision/navsim"
+  pinned_commit: "PIN_EXACT_UPSTREAM_SHA_BEFORE_BENCHMARKING"
+  policy_interface: "policy_owned_by_simulator"
+
+evaluator:
+  navsafe:
+    policy_owned_by_simulator: true
+    # Supported placeholders expanded by ClosedLoopEvaluator:
+    #   {output_dir}, {checkpoint}, {protocol}, {agent_config_dir}, {agent_yaml}
+    simulator_command:
+      - "python"
+      - "/path/to/navsafe/scripts/run_navsafe_eval.py"
+      - "--agent-yaml"
+      - "{agent_yaml}"
+      - "--output-dir"
+      - "{output_dir}"
+    simulator_cwd: "/path/to/navsafe"
+    simulator_timeout_s: 7200
+    simulator_env:
+      OMP_NUM_THREADS: "4"
+      TOKENIZERS_PARALLELISM: "false"
+    result_file: "metrics.json"
+    metrics:
+      ds: "ds"
+      sr: "sr"
+      de: "de"
+      comfort: "comfort"
+      tc: "tc"
+      vruc: "vruc"
+      tv: "tv"
+      ti: "ti"

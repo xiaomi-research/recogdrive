@@ -33,7 +33,7 @@ from navsim.planning.training.abstract_feature_target_builder import (
     AbstractTargetBuilder,
 )
 from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
-from recogdrive.trajectory_text import parse_trajectory_text
+from drivevla.trajectory_text import parse_trajectory_text
 
 system_message = """
 You are a vehicle trajectory prediction model for autonomous driving. Your task is to predict the ego vehicle's 4-second trajectory based on the following inputs: multi-view images from 8 cameras, ego vehicle states (position), and discrete navigation commands. The input provides a 2-second history, and your output should ensure a safe trajectory for the next 4 seconds. Your predictions must adhere to the following metrics:

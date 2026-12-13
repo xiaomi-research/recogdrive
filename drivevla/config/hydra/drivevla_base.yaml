@@ -1,0 +1,177 @@
+# @package _global_
+# Shared ReCogDrive Hydra training/evaluation defaults composed by both
+# navsim1.1 and navsim2.0 `default_training.yaml` to prevent dual-tree config drift.
+
+split: trainval
+cache_path: ${oc.env:NAVSIM_EXP_ROOT}/training_cache_transfuser
+local_cache_dir: null  # optional node-local SSD mirror for lazy-staged LMDB shards (or RECOGDRIVE_LOCAL_CACHE_DIR)
+use_cache_without_dataset: false # load the training samples from the cache. scene-filter will be ignored
+force_cache_computation: true
+waymoe2e: false
+waymoe2e_train_split: training
+waymoe2e_val_split: val
+waymoe2e_labelled_only: false  # explicit Waymo RFS RL recipe filters labelled training frames
+seed: 0
+data_loader: null  # registered loader: navsim | waymoe2e | nuscenes | physicalai | vqa | mixture; null: navsim, or waymoe2e when waymoe2e=true
+nuscenes:
+  root: null  # directory holding samples/ and v1.0-*/
+  cache_path: null  # optional unified drivevla.lmdb cache root (auto-detected when present)
+  version: v1.0-mini
+physicalai:
+  root: null  # cache built by python -m drivevla.data.physicalai
+mixture: []  # data_loader=mixture: [{loader: navsim, weight: 1.0}, {loader: waymoe2e, weight: 0.5, overrides: {cache_path: ...}}]
+mixture_batch_by_task: false  # alternate homogeneous VQA/planning global batches when true
+vqa:
+  jsonl: null  # shared fallback; records: {images: [...], question: ..., answer: ...}
+  train_jsonl: null
+  val_jsonl: null
+  image_root: null  # default: directory containing the split JSONL
+  max_length: null  # default: the VLM limit; override for multi-image VQA
+plugins: []  # modules imported at startup that register more loaders / evaluators
+augment:  # training split only; everything off by default
+  history_dropout: 0.0  # probability of zeroing the ego history (prompt and planner input)
+  ego_status_dropout: 0.0  # probability of zeroing ego velocity and acceleration; the command stays
+  color_jitter: {p: 0.0, brightness: 0.2, contrast: 0.2, saturation: 0.2, hue: 0.02}
+  grayscale_p: 0.0
+  blur_p: 0.0
+monitor:
+  wandb: disabled  # disabled | online | offline; metrics.csv and loss_curve.png are always written
+  project: recogdrive
+infer:  # run_recogdrive_infer.py
+  checkpoint: null
+  data_loader: null  # null: data_loader
+  split: val  # train | val (NAVSIM also accepts test: every scene of train_test_split)
+  visualize: 0  # draw the first N samples to <output_dir>/vis
+  serve: null  # closed-loop server instead of predictions: alpasim | hugsim | neuroncap (drivevla.closedloop)
+  port: null  # its port (null: the protocol's default)
+  host: 127.0.0.1  # its address; 0.0.0.0 accepts other machines
+  camera_rectification: null  # optional YAML/JSON camera rectification config for closed-loop serving
+max_steps: 0
+skip_validation: false
+contract:
+  strict: true
+  require_cache_manifest: false
+
+train:
+  strategy: fsdp  # fsdp | ddp
+  ddp_find_unused_parameters: false  # DDP alternating VQA/planning heads need true
+  ddp_bucket_cap_mb: 25
+  ddp_static_graph: false
+  ddp_reduce_dtype: auto  # auto | native | fp32 | bf16 (DDP communication only)
+  ddp_cast_frozen_parameters: true  # cast non-replicated frozen params under DDP bf16/fp32
+  save_frozen_params: false  # ReCogDrive default: skip frozen VLM in export & DCP
+  precision: bf16  # compute dtype: bf16 | fp32 | native (ddp only)
+  reshard_after_forward: false  # false: fastest; true: least memory, re-gathers in backward
+  hsdp_shard_size: null  # multi-node: GPUs per node, shards within a node and replicates across nodes
+  fsdp_wrap_modules: []  # block class names; empty: repeated blocks and HF _no_split_modules
+  replicate_frozen: [backbone]  # frozen params under these module paths stay whole on every rank
+  prefetch_distance: 1
+  compile: true
+  activation_checkpointing: []  # module class names recomputed in backward
+  offload_saved_tensors: false  # move saved forward activations to host RAM until backward
+  activation_checkpointing_layers: null  # recompute only the first N of them (null: all); fewer is faster, uses more memory
+  log_every: 10
+  save_every_n_steps: 0
+  resume: false
+  exact_resume: false
+  async_save: true
+  top_k: 5
+  keep_last_n_resume: 1  # retain only the latest N completed DCP resume dirs
+  keep_last_n_epoch_ckpts: 0  # > 0 retains the latest N lightweight epoch_XXXX.safetensors files (Model Soup)
+  step_watchdog_timeout_s: 0.0  # > 0 dumps all thread tracebacks if a rank stalls past this timeout
+  global_batch: 0  # > 0 auto-derives grad_accum = global_batch // (batch_size * world_size)
+  ema_decay: 0.0  # e.g. 0.999: validate, export (*-EMA.safetensors) and evaluate the moving average of trainable weights
+  ema_reference_batch: 128  # global batch ema_decay is tuned for; other batch sizes use decay ** (batch / 128)
+
+evaluator:
+  name: null  # navsim | nuscenes | waymoe2e | physicalai | drivelm | lingoqa | drivebench | neuroncap | hugsim | alpasim | odyssey | navsafe, or a list
+  every_n_epochs: 0  # 0: only the final checkpoint
+  on_end: true
+  split: navtest  # navsim: navtest, or on NAVSIM 2.0 navhard_two_stage / navsafe_two_stage (two-stage EPDMS)
+  metric_cache_path: null
+  gpus: null  # CUDA_VISIBLE_DEVICES of the eval job; during training point it at GPUs training does not use
+  nproc: null
+  split_overrides: []  # hydra overrides on train_test_split for the scored scenes, e.g. a scene_filter subset for fast periodic evaluation
+  overrides: []  # extra overrides of the scoring entry, e.g. worker settings
+  vqa:  # drivelm / lingoqa / drivebench, run by python -m drivevla.eval.vqa
+    data: null  # DriveLM / DriveBench question json, LingoQA val.parquet
+    image_root: null
+    judge: wayveai/Lingo-Judge  # LingoQA
+    corruption: ''  # DriveBench, e.g. Fog or NoImage
+    gpt: false  # DriveBench GPT score, reads OPENAI_API_KEY
+    batch_size: null
+    backend: turbomind  # lmdeploy engine: turbomind (reported numbers) | pytorch
+  nuscenes:  # open-loop L2 / collision (ST-P3 and UniAD), in-process on the nuscenes val split
+    data_overrides: {}  # config overrides for the data source, e.g. {nuscenes: {version: v1.0-trainval}}
+  waymoe2e:  # WOD-E2E RFS / ADE, in-process on the waymoe2e val split (RFS needs a 5 s trajectory_sampling)
+    data_overrides: {}
+  physicalai:  # PhysicalAI-AV L2 at 1 / 2 / 3 s, ADE / FDE, in-process on the physicalai val split
+    data_overrides: {}
+  neuroncap: &closedloop_eval  # external official simulator argv and its metrics; enable explicitly
+    simulator_command: []
+    simulator_commands: []  # optional ordered scene argv lists; exclusive with simulator_command
+    episode_result_files: []  # multi-command plan requires one fresh artifact per command
+    aggregate_command: []  # invoke the official benchmark aggregator; do not average episode scores here
+    aggregate_cwd: null
+    aggregate_timeout_s: 3600
+    simulator_cwd: null
+    simulator_env: {}
+    simulator_timeout_s: 3600
+    result_file: metrics.json
+    metrics: {}
+    policy_owned_by_simulator: false
+    policy_startup_timeout_s: 300
+    policy_host: 127.0.0.1
+    policy_port: null
+    policy_env: {}
+    policy_overrides: []
+    readiness: null
+  alpasim:
+    <<: *closedloop_eval
+    result_file: aggregate/metrics_results.txt
+  hugsim:
+    <<: *closedloop_eval
+    policy_owned_by_simulator: true  # HUGSIM starts its own policy per episode after creating FIFOs
+    simulator_base_config: null  # official HUGSIM base YAML, copied with this run's policy launcher/output path
+    result_file: hugsim_ltf/*/eval.json  # one episode; use an explicit official aggregate artifact for many episodes
+  navsafe:
+    <<: *closedloop_eval
+    policy_owned_by_simulator: true
+    result_file: metrics.json
+  odyssey:
+    simulator_command: []
+    simulator_env: {}
+    result_file: metrics.json
+    metrics: {}
+
+dataloader:
+  params:
+    batch_size: 16  # number of samples per batch
+    drop_last: false  # main default: keep the final partial batch
+    num_workers: 8  # number of workers for data loading
+    pin_memory: true  # pin memory for faster GPU transfer
+    prefetch_factor: 2  # number of samples loaded in advance by each worker
+
+trainer:
+  params:
+    max_epochs: 100  # maximum number of training epochs
+    check_val_every_n_epoch: 1  # run validation set every n training epochs
+    val_check_interval: 1.0  # [%] run validation set every X% of training set
+
+    limit_train_batches: 1.0  # how much of training dataset to check (float = fraction, int = num_batches)
+    limit_val_batches: 1.0  # how much of validation dataset to check (float = fraction, int = num_batches)
+
+    accelerator: gpu  # distribution method
+
+    strategy: ddp
+    precision: 16-mixed  # floating point precision
+    num_nodes: 1  # Number of nodes used for training
+    devices: 8
+    num_sanity_val_steps: 0  # number of validation steps to run before training begins
+    fast_dev_run: false  # runs 1 batch of train/val/test for sanity
+
+    accumulate_grad_batches: 1  # accumulates gradients every n batches
+    # track_grad_norm: -1  # logs the p-norm for inspection
+    gradient_clip_val: 1.0  # value to clip gradients
+    gradient_clip_algorithm: norm  # [value, norm] method to clip gradients
+    default_root_dir: ${output_dir}

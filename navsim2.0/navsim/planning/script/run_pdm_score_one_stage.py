@@ -236,7 +236,7 @@ def main(cfg: DictConfig) -> None:
     :param cfg: omegaconf dictionary
     """
     if OmegaConf.select(cfg, "preflight.enabled"):
-        from recogdrive.navsim_preflight import run_preflight
+        from drivevla.navsim_preflight import run_preflight
 
         return run_preflight(cfg, ["test"], OmegaConf.select(cfg, "agent.checkpoint_path"), scoring=True)
 

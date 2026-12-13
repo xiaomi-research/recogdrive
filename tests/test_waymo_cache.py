@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from omegaconf import OmegaConf
 from PIL import Image
 
-from recogdrive.data.waymoe2e import WaymoE2ECacheOnlyDataset, convert, e2ed_frame_class, waymoe2e_loader
+from drivevla.data.waymoe2e import WaymoE2ECacheOnlyDataset, convert, e2ed_frame_class, waymoe2e_loader
 
 
 def _frame(name, timestamp, rated=False):

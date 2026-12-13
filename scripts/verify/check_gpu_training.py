@@ -137,7 +137,7 @@ def build_config(args, output_dir: Path, image_path: Path, jsonl_path: Path):
         "plugins": [],
         "augment": None,
         "agent": {
-            "_target_": "recogdrive.adapters.navsim.agent.ReCogDriveAgent",
+            "_target_": "drivevla.adapters.navsim.agent.ReCogDriveAgent",
             "_convert_": "all",
             "trajectory_sampling": {
                 "_target_": "nuplan.planning.simulation.trajectory.trajectory_sampling.TrajectorySampling",
@@ -172,9 +172,9 @@ def install_smoke_loader(image_path: Path):
     import torch
     from torch.utils.data import Dataset
 
-    from recogdrive.data import LOADERS
-    from recogdrive.data.mixture import MixtureDataset
-    from recogdrive.data.registry import with_worker_transform
+    from drivevla.data import LOADERS
+    from drivevla.data.mixture import MixtureDataset
+    from drivevla.data.registry import with_worker_transform
 
     class TinyPlanningDataset(Dataset):
         task = "planning"
@@ -228,14 +228,14 @@ def source_hashes(root: Path) -> dict:
     import importlib
 
     modules = {
-        "agent.py": "recogdrive.adapters.navsim.agent",
-        "backbone.py": "recogdrive.models.recogdrive.backbone",
-        "trainer.py": "recogdrive.train.trainer",
-        "parallelize.py": "recogdrive.distributed.parallelize",
-        "checkpoint.py": "recogdrive.distributed.checkpoint",
-        "registry.py": "recogdrive.data.registry",
-        "mixture.py": "recogdrive.data.mixture",
-        "vqa.py": "recogdrive.data.vqa",
+        "agent.py": "drivevla.adapters.navsim.agent",
+        "backbone.py": "drivevla.models.recogdrive.backbone",
+        "trainer.py": "drivevla.train.trainer",
+        "parallelize.py": "drivevla.distributed.parallelize",
+        "checkpoint.py": "drivevla.distributed.checkpoint",
+        "registry.py": "drivevla.data.registry",
+        "mixture.py": "drivevla.data.mixture",
+        "vqa.py": "drivevla.data.vqa",
     }
 
     files = {"check_gpu_training.py": Path(__file__).resolve()}
@@ -256,7 +256,7 @@ def create_trainer_class():
     import torch
     import torch.distributed as dist
 
-    from recogdrive.train.trainer import Trainer
+    from drivevla.train.trainer import Trainer
 
     class GPUTrainingSmokeTrainer(Trainer):
         def __init__(self, cfg, args, image_path, hashes):
@@ -406,8 +406,8 @@ def create_trainer_class():
                     raise FileNotFoundError("Trainer.fit did not write last.ckpt and a completed resume checkpoint")
                 self.ctx.barrier()
                 self._release_training_weights()
-                from recogdrive.infer import load_agent
-                from recogdrive.data.registry import collate, with_worker_transform
+                from drivevla.infer import load_agent
+                from drivevla.data.registry import collate, with_worker_transform
 
                 started = time.perf_counter()
                 loaded = load_agent(self.cfg, self.ctx.device)
@@ -593,7 +593,7 @@ def main():
         raise FileNotFoundError("Qwen model directory not found: {}".format(args.model_path))
 
     import torch.distributed as dist
-    from recogdrive.distributed import DistributedContext
+    from drivevla.distributed import DistributedContext
 
     group_preexisted = dist.is_initialized()
     try:

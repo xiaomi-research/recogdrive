@@ -1,6 +1,11 @@
 import logging
 from pathlib import Path
+import sys
 from typing import Tuple
+
+_REPO = Path(__file__).resolve().parents[4]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
 
 import hydra
 import pytorch_lightning as pl

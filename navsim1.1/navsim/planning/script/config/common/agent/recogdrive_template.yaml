@@ -1,4 +1,4 @@
-_target_: recogdrive.adapters.template.EgoMLPPolicy
+_target_: drivevla.adapters.template.EgoMLPPolicy
 _convert_: 'all'
 
 trajectory_sampling:

@@ -21,9 +21,9 @@ if not any(importlib.util.find_spec(engine) for engine in ("pyarrow", "fastparqu
 
 from omegaconf import OmegaConf
 
-from recogdrive.data.physicalai import convert, physicalai_loader
-from recogdrive.data.nuscenes import to_local
-from recogdrive.eval.openloop import displacement_metrics
+from drivevla.data.physicalai import convert, physicalai_loader
+from drivevla.data.nuscenes import to_local
+from drivevla.eval.openloop import displacement_metrics
 
 SPEED, YAW_RATE, FPS, SECONDS = 8.0, 0.1, 30, 20
 CLIPS = {"11111111-aaaa-4bbb-8ccc-000000000001": "train",

@@ -144,7 +144,7 @@ class SceneLoader:
         self._sensor_blobs_path = original_sensor_path
         self._scene_filter = scene_filter
         self._sensor_config = sensor_config
-        self.load_image_path = load_image_path
+        self.load_image_path = bool(load_image_path or getattr(sensor_config, "load_image_path", False))
 
         if scene_filter.include_synthetic_scenes:
             assert (

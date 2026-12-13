@@ -3,7 +3,7 @@ import pickle
 
 import pytest
 
-from recogdrive.cache_io import dump_feature_target_to_pickle
+from drivevla.cache_io import dump_feature_target_to_pickle
 
 
 @pytest.mark.parametrize("existing", [False, True])

@@ -229,7 +229,7 @@ torchrun \
   --master_port="${MASTER_PORT}" \
   "${NAVSIM_DEVKIT_ROOT}/navsim/planning/script/run_recogdrive_train.py" \
   agent=recogdrive_agent \
-  agent._target_=recogdrive.adapters.navsim.ReCogDriveAgent \
+  agent._target_=drivevla.adapters.navsim.ReCogDriveAgent \
   agent.lr="${LR}" \
   agent.grpo="${GRPO}" \
   agent.vlm_path="${VLM_PATH}" \

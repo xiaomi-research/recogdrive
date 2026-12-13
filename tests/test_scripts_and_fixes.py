@@ -311,7 +311,7 @@ def test_multigpu_eval_deserialize_handles_unequal_rank_sizes_and_empty_ranks():
 
 def test_initialize_rejects_lora_checkpoint_mismatch_and_loads_matching_lora(tmp_path):
     torch = pytest.importorskip("torch")
-    from recogdrive.adapters.navsim.agent import ReCogDriveAgent
+    from drivevla.adapters.navsim.agent import ReCogDriveAgent
 
     class FakeAgent(torch.nn.Module):
         def __init__(self, with_lora: bool, rank: int = 4):
@@ -371,8 +371,8 @@ def test_hidden_state_cache_rejects_multiview():
     pytest.importorskip("torch")
     pytest.importorskip("nuplan")
     from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
-    from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-    from recogdrive.adapters.navsim.features import ReCogDriveFeatureBuilder
+    from drivevla.adapters.navsim.agent import ReCogDriveAgent
+    from drivevla.adapters.navsim.features import ReCogDriveFeatureBuilder
 
     with pytest.raises(ValueError, match="cam_type='single'"):
         ReCogDriveAgent(
@@ -387,10 +387,10 @@ def test_hidden_state_cache_rejects_multiview():
 
 def test_navsim20_evaluator_command_defaults_worker_sequential_but_preserves_override(tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
-    from recogdrive.eval.navsim import NavsimEvaluator
+    from drivevla.eval.navsim import NavsimEvaluator
 
     devkit = tmp_path / "navsim2.0"
-    monkeypatch.setattr("recogdrive.eval.navsim.devkit_root", lambda: devkit)
+    monkeypatch.setattr("drivevla.eval.navsim.devkit_root", lambda: devkit)
     cfg = OmegaConf.create({"agent": {"vlm_type": "internvl", "cache_hidden_state": False}})
     ckpt = tmp_path / "last.ckpt"
     torch.save({"state_dict": {}, "vlm_export": False}, ckpt)
@@ -555,8 +555,8 @@ def test_five_second_waypoint_norm_bounds_and_action_norm_cli(tmp_path):
     torch = pytest.importorskip("torch")
     pytest.importorskip("diffusers")
     import gzip
-    from recogdrive.data.action_norm import compute_action_norm_stats
-    from recogdrive.models.recogdrive.diffusion_planner import (
+    from drivevla.data.action_norm import compute_action_norm_stats
+    from drivevla.models.recogdrive.diffusion_planner import (
         ReCogDriveDiffusionPlanner,
         WAYPOINT_NORM_MAX,
         WAYPOINT_NORM_MAX_5S,
@@ -610,7 +610,7 @@ def test_five_second_waypoint_norm_bounds_and_action_norm_cli(tmp_path):
 def test_backbone_set_attention_handles_flex_env_check_without_nameerror(monkeypatch):
     pytest.importorskip("torch")
     from types import SimpleNamespace
-    from recogdrive.models.recogdrive.backbone import RecogDriveBackbone
+    from drivevla.models.recogdrive.backbone import RecogDriveBackbone
 
     seen = []
     backbone = RecogDriveBackbone.__new__(RecogDriveBackbone)
@@ -628,9 +628,9 @@ def test_backbone_set_attention_handles_flex_env_check_without_nameerror(monkeyp
 def test_trainer_syncs_output_dir_from_rank0_and_error_shutdown_skips_barrier(tmp_path):
     pytest.importorskip("torch")
     from types import SimpleNamespace
-    from recogdrive.distributed.context import DistributedContext
-    from recogdrive.train.trainer import Trainer
-    from recogdrive.train.args import TrainArgs
+    from drivevla.distributed.context import DistributedContext
+    from drivevla.train.trainer import Trainer
+    from drivevla.train.args import TrainArgs
 
     # DistributedContext.close(barrier=False) must skip barrier on error shutdown.
     import inspect

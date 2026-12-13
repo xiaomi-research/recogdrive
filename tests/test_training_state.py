@@ -18,13 +18,13 @@ from torch import nn
 from omegaconf import OmegaConf
 from torch.utils.data import Dataset
 
-from recogdrive.data.mixture import MixtureDataset
-from recogdrive.data.navsim import NavsimSamples
-from recogdrive.data.registry import TaskBatchSampler, collate
-from recogdrive.distributed.checkpoint import DONE_FILE, ResumeCheckpointer, export_model_state
-from recogdrive.eval.registry import snapshot
-from recogdrive.train.args import TrainArgs
-from recogdrive.train.trainer import Trainer, _seed_everything
+from drivevla.data.mixture import MixtureDataset
+from drivevla.data.navsim import NavsimSamples
+from drivevla.data.registry import TaskBatchSampler, collate
+from drivevla.distributed.checkpoint import DONE_FILE, ResumeCheckpointer, export_model_state
+from drivevla.eval.registry import snapshot
+from drivevla.train.args import TrainArgs
+from drivevla.train.trainer import Trainer, _seed_everything
 
 
 class LocalContext:
@@ -83,7 +83,7 @@ def _two_rank_checkpoint_worker(rank, root, rendezvous):
     if rank == 0:
         pending.set_result(None)
     with patch("torch.distributed.checkpoint.async_save", return_value=pending), \
-            patch("recogdrive.distributed.checkpoint.training_state", return_value={}):
+            patch("drivevla.distributed.checkpoint.training_state", return_value={}):
         interleaved.save(2, model, optimizer, {"epoch": 2})
         gathered = [None, None]
         dist.all_gather_object(gathered, rank, group=dist.group.WORLD)
@@ -102,7 +102,7 @@ def _two_rank_checkpoint_worker(rank, root, rendezvous):
     else:
         future.set_exception(RuntimeError("rank-local write failed"))
     with patch("torch.distributed.checkpoint.async_save", return_value=future), \
-            patch("recogdrive.distributed.checkpoint.training_state", return_value={}):
+            patch("drivevla.distributed.checkpoint.training_state", return_value={}):
         failed.save(3, model, optimizer, {"epoch": 3})
         gathered = [None, None]
         dist.all_gather_object(gathered, rank, group=dist.group.WORLD)
@@ -170,7 +170,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
             future.set_exception(RuntimeError("write failed"))
             model = nn.Linear(1, 1)
             with patch("torch.distributed.checkpoint.async_save", return_value=future), \
-                    patch("recogdrive.distributed.checkpoint.training_state", return_value={}):
+                    patch("drivevla.distributed.checkpoint.training_state", return_value={}):
                 checkpointer.save(1, model, torch.optim.SGD(model.parameters(), lr=0.1), {})
                 with self.assertRaisesRegex(RuntimeError, "write failed"):
                     checkpointer.wait()
@@ -183,7 +183,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
         instance.args = TrainArgs(skip_validation=True)
         instance.ctx = LocalContext()
         instance.agent = object()
-        with patch("recogdrive.train.trainer.build_split", return_value=[({}, {}, "one")]):
+        with patch("drivevla.train.trainer.build_split", return_value=[({}, {}, "one")]):
             with self.assertRaisesRegex(ValueError, "training loader has no batches"):
                 instance.build_data()
 
@@ -195,7 +195,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
         self.assertEqual(first, second)
 
     def test_ddp_task_specific_unused_parameters_fail_before_wrapping(self):
-        agent_type = type("ReCogDriveAgent", (), {"__module__": "recogdrive.adapters.navsim.agent"})
+        agent_type = type("ReCogDriveAgent", (), {"__module__": "drivevla.adapters.navsim.agent"})
         agent = agent_type()
         agent.grpo = False
         agent.train_backbone = True
@@ -219,7 +219,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
             instance.validate_train_data(SimpleNamespace(sample_tasks=["planning", "vqa"]))
 
     def test_builtin_pdm_grpo_accepts_only_navsim_sources(self):
-        module_name = "recogdrive.adapters.navsim.reward"
+        module_name = "drivevla.adapters.navsim.reward"
         module = ModuleType(module_name)
         pdm_type = type("PDMReward", (), {"__module__": module_name})
         module.PDMReward = pdm_type
@@ -317,7 +317,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
             instance.evaluate = evaluate
             instance.save_resume = lambda epoch, batch: None
 
-            with patch("recogdrive.train.trainer.export_model_state", return_value={"weight": torch.ones(1)}):
+            with patch("drivevla.train.trainer.export_model_state", return_value={"weight": torch.ones(1)}):
                 instance.end_epoch(0, 1.0, use_grpo=False)
 
             current = root / "epoch_0001_val_0.900000.ckpt"
@@ -338,7 +338,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
         instance.global_step = 3
         instance.monitor = SimpleNamespace(log=lambda values, step, epoch: metrics.append(values))
         window = {"time": 10.0, "wait": 0.0, "step": 1, "input_samples": 6}
-        with patch("recogdrive.train.trainer.time.perf_counter", return_value=12.0), \
+        with patch("drivevla.train.trainer.time.perf_counter", return_value=12.0), \
                 patch("torch.cuda.is_available", return_value=False):
             instance.log_train(0, SimpleNamespace(), torch.tensor(1.0), None, window,
                                SimpleNamespace(wait_s=0.0))
@@ -490,7 +490,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
                 self.ref_policy = self.old_policy
 
         class ReCogDriveAgent(nn.Module):
-            __module__ = "recogdrive.adapters.navsim.agent"
+            __module__ = "drivevla.adapters.navsim.agent"
 
             def __init__(self):
                 super().__init__()
@@ -518,7 +518,7 @@ class ResumeCheckpointerTests(unittest.TestCase):
             self.assertFalse(payload["vlm_export"])
             self.assertFalse(teacher_keys & set(payload["state_dict"]))
             inference_agent = InferenceAgent()
-            from recogdrive.infer import load_weights
+            from drivevla.infer import load_weights
 
             load_weights(inference_agent, checkpoint)
 

@@ -2,9 +2,9 @@ from PIL import Image
 import pytest
 import torch
 
-from recogdrive.adapters.navsim.agent import prepare_vlm_inputs
-from recogdrive.models.recogdrive.utils.internvl_preprocess import load_image
-from recogdrive.models.recogdrive.utils.vqa_preprocess import prepare_vqa_features
+from drivevla.adapters.navsim.agent import prepare_vlm_inputs
+from drivevla.models.recogdrive.utils.internvl_preprocess import load_image
+from drivevla.models.recogdrive.utils.vqa_preprocess import prepare_vqa_features
 
 
 @pytest.mark.parametrize("size,default_tiles", [((1600, 900), 9), ((900, 1600), 9), ((640, 640), 5)])

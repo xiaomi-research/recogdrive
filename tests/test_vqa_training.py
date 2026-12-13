@@ -8,11 +8,11 @@ import torch
 from torch import nn
 from omegaconf import OmegaConf
 
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-from recogdrive.data.registry import collate
-from recogdrive.data.vqa import vqa_loader
-from recogdrive.models.recogdrive.backbone import RecogDriveBackbone, _flex_attention_mask_torch26
-from recogdrive.models.recogdrive.utils.vqa_preprocess import answer_only_tensors
+from drivevla.adapters.navsim.agent import ReCogDriveAgent
+from drivevla.data.registry import collate
+from drivevla.data.vqa import vqa_loader
+from drivevla.models.recogdrive.backbone import RecogDriveBackbone, _flex_attention_mask_torch26
+from drivevla.models.recogdrive.utils.vqa_preprocess import answer_only_tensors
 
 
 def test_internvl_cpu_attention_uses_sdpa_even_when_cuda_is_available():
@@ -63,9 +63,9 @@ def test_vqa_source_only_requires_the_adapter_transform(tmp_path):
 
 
 def test_planning_inference_rejects_vqa_before_allocating_a_model():
-    from recogdrive.infer import run
+    from drivevla.infer import run
 
-    with patch("recogdrive.distributed.DistributedContext", side_effect=AssertionError("must not allocate")):
+    with patch("drivevla.distributed.DistributedContext", side_effect=AssertionError("must not allocate")):
         try:
             run(OmegaConf.create({"data_loader": "vqa", "infer": {}}))
         except ValueError as exc:
@@ -230,7 +230,7 @@ def test_lora_export_merges_and_restores_base_layout(monkeypatch):
 
 
 def test_vqa_internvl_uses_front_and_side_image_budgets(monkeypatch):
-    from recogdrive.models.recogdrive.utils import vqa_preprocess
+    from drivevla.models.recogdrive.utils import vqa_preprocess
 
     calls = []
 

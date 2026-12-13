@@ -18,10 +18,10 @@ def test_alpasim_template_grpc_protocol_cpu():
     from alpasim_grpc.v0 import common_pb2, egodriver_pb2, egodriver_pb2_grpc
     from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
 
-    from recogdrive.adapters.template import EgoMLPPolicy
-    from recogdrive.closedloop import COMMANDS, Driver, to_world
-    from recogdrive.closedloop.alpasim import EgoDriver, pose_at, route_command
-    from recogdrive.data.nuscenes import NuScenesDataset, quaternion_yaw, to_local
+    from drivevla.adapters.template import EgoMLPPolicy
+    from drivevla.closedloop import COMMANDS, Driver, to_world
+    from drivevla.closedloop.alpasim import EgoDriver, pose_at, route_command
+    from drivevla.data.nuscenes import NuScenesDataset, quaternion_yaw, to_local
 
     root = Path(os.environ.get("NUSCENES_ROOT", "/data/yongkangli/datasets/nuscenes"))
     if not (root / "v1.0-mini").is_dir():

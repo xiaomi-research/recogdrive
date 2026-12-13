@@ -7,8 +7,8 @@ import torch
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
-from recogdrive.adapters.navsim import agent as agent_module
-from recogdrive.adapters.navsim import reward as reward_module
+from drivevla.adapters.navsim import agent as agent_module
+from drivevla.adapters.navsim import reward as reward_module
 
 
 @pytest.mark.parametrize("enabled", [False, True])

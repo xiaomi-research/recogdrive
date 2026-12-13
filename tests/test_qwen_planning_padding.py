@@ -4,11 +4,11 @@ from torch import nn
 from torch.nn.utils.rnn import pad_sequence
 from transformers.feature_extraction_utils import BatchFeature
 
-from recogdrive.adapters.navsim.agent import ReCogDriveAgent
-from recogdrive.data.registry import collate
-from recogdrive.models.recogdrive import backbone
-from recogdrive.models.recogdrive.blocks.attention import Attention
-from recogdrive.models.recogdrive.diffusion_planner import ReCogDriveDiffusionPlanner, make_recogdrive_config
+from drivevla.adapters.navsim.agent import ReCogDriveAgent
+from drivevla.data.registry import collate
+from drivevla.models.recogdrive import backbone
+from drivevla.models.recogdrive.blocks.attention import Attention
+from drivevla.models.recogdrive.diffusion_planner import ReCogDriveDiffusionPlanner, make_recogdrive_config
 
 
 def make_planner(method, vlm_width=8):

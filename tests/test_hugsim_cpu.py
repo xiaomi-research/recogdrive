@@ -91,9 +91,9 @@ def test_hugsim_template_fifo_protocol_cpu():
     from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
     from PIL import Image
 
-    from recogdrive.adapters.template import EgoMLPPolicy
-    from recogdrive.closedloop import UNIAD_COMMANDS, Driver, hugsim
-    from recogdrive.data.nuscenes import CAMERAS, NuScenesDataset
+    from drivevla.adapters.template import EgoMLPPolicy
+    from drivevla.closedloop import UNIAD_COMMANDS, Driver, hugsim
+    from drivevla.data.nuscenes import CAMERAS, NuScenesDataset
 
     root = Path(os.environ.get("NUSCENES_ROOT", "/data/yongkangli/datasets/nuscenes"))
     if not (root / "v1.0-mini").is_dir():
@@ -115,9 +115,9 @@ import sys
 import torch
 from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
 from omegaconf import OmegaConf
-from recogdrive.adapters.template import EgoMLPPolicy
-from recogdrive.closedloop import Driver
-from recogdrive.closedloop.hugsim import serve
+from drivevla.adapters.template import EgoMLPPolicy
+from drivevla.closedloop import Driver
+from drivevla.closedloop.hugsim import serve
 torch.manual_seed(2026)
 policy = EgoMLPPolicy(TrajectorySampling(num_poses=8, interval_length=0.5)).eval()
 serve(Driver(policy, "cpu"), 0, OmegaConf.create({"output_dir": sys.argv[1]}))

@@ -1,0 +1,52 @@
+# Official Odyssey 3DGS Closed-Loop Evaluation Template for ReCogDrive
+#
+# ReCogDrive's `OdysseyEvaluator` (drivevla/eval/odyssey.py) replays the training config
+# saved alongside your checkpoint, writes an isolated NAVSIM-compatible `trained_agent.yaml`
+# with inference-only flags (`grpo=false`, `cache_hidden_state=false`, `_vlm` export auto-wired),
+# and launches the official Odyssey evaluation entry point.
+#
+# Recommended Upstream Provenance (pin the exact commit in your cluster deployment):
+#   upstream_repo: https://github.com/kesai-labs/odyssey  # or your internal Odyssey fork
+#   pinned_commit: "<SET_EXACT_40_CHAR_GIT_SHA>"
+#
+# Usage:
+#   python -m drivevla eval \
+#     --checkpoint /path/to/run/best-EMA.ckpt \
+#     --benchmarks odyssey \
+#     --output-dir /path/to/eval_odyssey \
+#     "evaluator.odyssey.simulator_command=[python,/path/to/odyssey/run_eval.py,--agent-config-dir,{agent_config_dir},--agent-yaml,{agent_yaml},--output-dir,{output_dir}]" \
+#     evaluator.odyssey.result_file=metrics.json
+
+provenance:
+  benchmark: odyssey
+  upstream_repo: "https://github.com/kesai-labs/odyssey"
+  pinned_commit: "PIN_EXACT_UPSTREAM_SHA_BEFORE_BENCHMARKING"
+  policy_interface: "navsim_abstract_agent_yaml"
+
+evaluator:
+  odyssey:
+    # Supported placeholders expanded by OdysseyEvaluator:
+    #   {output_dir}        -> per-run Odyssey output directory
+    #   {checkpoint}        -> absolute path to evaluated .ckpt
+    #   {agent_config_dir}  -> generated directory containing agent/trained_agent.yaml
+    #   {agent_yaml}        -> absolute path to generated agent/trained_agent.yaml
+    simulator_command:
+      - "python"
+      - "/path/to/odyssey/scripts/run_closedloop_eval.py"
+      - "--agent-config-dir"
+      - "{agent_config_dir}"
+      - "--agent-yaml"
+      - "{agent_yaml}"
+      - "--output-dir"
+      - "{output_dir}"
+    simulator_env:
+      OMP_NUM_THREADS: "4"
+      TOKENIZERS_PARALLELISM: "false"
+    result_file: "metrics.json"  # JSON object or CSV (last row) written by official Odyssey runner
+    metrics:
+      route_ds: "RouteDS"
+      sdc: "SDC"
+      plca: "PLCA"
+      plcs: "PLCS"
+      efficiency: "Eff"
+      comfort: "Comf"

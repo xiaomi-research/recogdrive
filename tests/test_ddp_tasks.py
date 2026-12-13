@@ -11,7 +11,7 @@ from torch import nn
 from torch.nn.parallel import DistributedDataParallel
 from transformers.feature_extraction_utils import BatchFeature
 
-from recogdrive.distributed.parallelize import expose_output
+from drivevla.distributed.parallelize import expose_output
 
 
 class AlternatingHeads(nn.Module):
