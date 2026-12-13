@@ -29,7 +29,8 @@ try:
 except ImportError:  # torch without public DTensor: no FSDP2 parameters either
     DTensor = Replicate = Shard = None
 
-EXCHANGE_ELEMENTS = 1 << 26  # full matrix elements per gather/scatter or NS batch (128 MiB in bf16)
+EXCHANGE_ELEMENTS = 1 << 26  # full matrix elements per gather/scatter round (128 MiB in bf16)
+NS_BATCH_ELEMENTS = 1 << 24  # local Newton-Schulz batch cap (32 MiB in bf16; saves >300 MiB on 2B+ full FT)
 
 
 def _foreach_mul_grouped(tensors: List[torch.Tensor], scalar: float) -> None:
@@ -51,7 +52,7 @@ def _foreach_copy_grouped(dsts: List[torch.Tensor], srcs: List[torch.Tensor]) ->
         torch._foreach_copy_(dst_bucket, src_bucket)
 
 
-def orthogonalize_via_newton_schulz(grad: torch.Tensor, steps: int = 5) -> torch.Tensor:
+def orthogonalize_via_newton_schulz(grad: torch.Tensor, steps: int = 5, *, in_place: bool = False) -> torch.Tensor:
     """Newton-Schulz orthogonalization of a matrix, or of a batch of matrices in the last two dims."""
     # Keller Jordan Muon coefficients
     a, b, c = 3.4445, -4.7750, 2.0315
@@ -61,24 +62,33 @@ def orthogonalize_via_newton_schulz(grad: torch.Tensor, steps: int = 5) -> torch
         return matrix if matrix.dtype == grad.dtype else matrix.to(dtype=grad.dtype)
     if not matrix.is_contiguous():
         matrix = matrix.contiguous()
+    elif matrix is grad and not in_place:
+        matrix = matrix.clone()
     transposed = matrix.size(-2) > matrix.size(-1)
     if transposed:
         matrix = matrix.mT
-    matrix = matrix / (matrix.norm(dim=(-2, -1), keepdim=True) + 1e-7)
+    norm = matrix.norm(dim=(-2, -1), keepdim=True).add_(1e-7)
+    matrix.div_(norm)
+    del norm
     if matrix.ndim == 3:
         for _ in range(steps):
             gram = torch.bmm(matrix, matrix.mT)
             poly = torch.baddbmm(gram, gram, gram, beta=b, alpha=c)
+            del gram
             matrix = torch.baddbmm(matrix, poly, matrix, beta=a, alpha=1.0)
+            del poly
     elif matrix.ndim == 2:
         for _ in range(steps):
             gram = torch.mm(matrix, matrix.mT)
             poly = torch.addmm(gram, gram, gram, beta=b, alpha=c)
+            del gram
             matrix = torch.addmm(matrix, poly, matrix, beta=a, alpha=1.0)
+            del poly
     else:
         for _ in range(steps):
             gram = matrix @ matrix.mT
             matrix = a * matrix + (b * gram + c * gram @ gram) @ matrix
+            del gram
     if transposed:
         matrix = matrix.mT
     return matrix if matrix.dtype == grad.dtype else matrix.to(dtype=grad.dtype)
@@ -92,13 +102,15 @@ def orthogonalize_all(matrices: List[torch.Tensor], steps: int) -> List[torch.Te
         by_shape.setdefault(tuple(matrix.shape), []).append(index)
     for shape, indices in by_shape.items():
         elems = math.prod(shape) if shape else 1
-        chunk_len = max(1, EXCHANGE_ELEMENTS // max(elems, 1))
+        chunk_len = max(1, NS_BATCH_ELEMENTS // max(elems, 1))
         for start in range(0, len(indices), chunk_len):
             chunk = indices[start:start + chunk_len]
             if len(chunk) == 1:
                 out[chunk[0]] = orthogonalize_via_newton_schulz(matrices[chunk[0]], steps)
             else:
-                results = orthogonalize_via_newton_schulz(torch.stack([matrices[i] for i in chunk]), steps)
+                results = orthogonalize_via_newton_schulz(
+                    torch.stack([matrices[i] for i in chunk]), steps, in_place=True
+                )
                 for i, result in zip(chunk, results):
                     out[i] = result
     return out
@@ -246,24 +258,32 @@ class Muon(Optimizer):
         lr = group["lr"]
         ns_steps = group["ns_steps"]
         rms = group.get("matched_adamw_rms", 0.2)
-        for (rows, cols, ns_dtype, _), bucket in by_shape.items():
-            chunk_len = max(1, EXCHANGE_ELEMENTS // max(rows * cols, 1))
+        for (rows, cols, ns_dtype, device), bucket in by_shape.items():
+            chunk_len = max(1, NS_BATCH_ELEMENTS // max(rows * cols, 1))
             for start in range(0, len(bucket), chunk_len):
                 chunk = bucket[start:start + chunk_len]
-                updates = [
-                    self.momentum_update(param, group, out_dtype=ns_dtype).reshape(rows, cols)
-                    for param in chunk
-                ]
                 if len(chunk) == 1:
-                    results = [orthogonalize_via_newton_schulz(updates[0], ns_steps)]
-                else:
-                    results = list(orthogonalize_via_newton_schulz(torch.stack(updates), ns_steps))
-                del updates
-                for param, result in zip(chunk, results):
+                    param = chunk[0]
+                    update = self.momentum_update(param, group, out_dtype=ns_dtype).reshape(rows, cols)
+                    result = orthogonalize_via_newton_schulz(update, ns_steps, in_place=True)
+                    del update
                     scale = update_scale(param, rms)
                     target = self.master(param)
                     target.add_(result.reshape_as(target), alpha=-lr * scale)
-                del results
+                    del result
+                else:
+                    stacked = torch.empty((len(chunk), rows, cols), dtype=ns_dtype, device=device)
+                    for idx, param in enumerate(chunk):
+                        update = self.momentum_update(param, group, out_dtype=ns_dtype).reshape(rows, cols)
+                        stacked[idx].copy_(update)
+                        del update
+                    results = orthogonalize_via_newton_schulz(stacked, ns_steps, in_place=True)
+                    del stacked
+                    for idx, param in enumerate(chunk):
+                        scale = update_scale(param, rms)
+                        target = self.master(param)
+                        target.add_(results[idx].reshape_as(target), alpha=-lr * scale)
+                    del results
 
     def sharded_muon_step(self, items: List, group: dict) -> None:
         if not items:

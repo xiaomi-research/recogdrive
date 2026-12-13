@@ -66,7 +66,7 @@ def test_muon_lazy_bucketed_step_and_reexport(nesterov, dtype, monkeypatch):
 
     torch.manual_seed(7)
     # Force multi-chunk buckets inside _local_muon_step
-    monkeypatch.setattr(muon_mod, "EXCHANGE_ELEMENTS", 128)
+    monkeypatch.setattr(muon_mod, "NS_BATCH_ELEMENTS", 128)
     params = [
         torch.nn.Parameter(torch.randn(16, 8, dtype=dtype)),
         torch.nn.Parameter(torch.randn(16, 8, dtype=dtype)),
