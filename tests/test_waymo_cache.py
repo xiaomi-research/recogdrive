@@ -65,11 +65,17 @@ class WaymoCacheTest(unittest.TestCase):
             record = root / "duplicate.tfrecord"
             _write_tfrecord(record, [_frame("same-frame", 1_000_000, rated=True),
                                      _frame("same-frame", 1_250_000)])
+            # Legacy gz storage preserves the first frame without overwriting it.
             with self.assertRaisesRegex(ValueError, "duplicate WOD-E2E frame context name"):
-                convert([record], root / "cache", "training")
-            dataset = WaymoE2ECacheOnlyDataset(root / "cache", "training")
+                convert([record], root / "cache_gz", "training", storage_format="gz")
+            dataset = WaymoE2ECacheOnlyDataset(root / "cache_gz", "training")
             self.assertEqual(dataset.eval_indices(), [0])
             self.assertEqual(len(dataset.eval_info("same-frame")["rater_trajectories"]), 1)
+
+            # Default LMDB storage fails atomically without publishing an incomplete index.
+            with self.assertRaisesRegex(ValueError, "duplicate WOD-E2E frame context name"):
+                convert([record], root / "cache_lmdb", "training", storage_format="lmdb")
+            self.assertFalse((root / "cache_lmdb" / "training" / "index.json").exists())
 
     def test_test_split_is_rejected_instead_of_aliasing_validation(self):
         cfg = OmegaConf.create({"cache_path": "/unused", "waymoe2e_train_split": "training",

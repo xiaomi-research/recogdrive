@@ -207,7 +207,7 @@ class Trainer:
             self.build_data()
             if hasattr(self.agent, "initialize"):
                 self.agent.initialize()
-            if self.args.strategy == "fsdp" and isinstance(self.agent, torch.nn.Module):
+            if getattr(self.args, "strategy", None) == "fsdp" and isinstance(self.agent, torch.nn.Module):
                 from drivevla.distributed.checkpoint import canonical
                 from drivevla.distributed.parallelize import replicated_params
 

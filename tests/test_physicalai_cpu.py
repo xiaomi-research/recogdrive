@@ -106,7 +106,9 @@ def test_physicalai_synthetic_converter_and_metrics_cpu():
             assert set(views) == {"front", "left"}, views
             frame = int(np.abs(np.arange(FPS * SECONDS) * 1e6 / FPS + FRAME_OFFSET_US
                                - now * 1e6).argmin())
-            value = float(np.asarray(cv2.imread(views["front"])).mean())
+            front_img = views["front"]
+            arr = np.asarray(cv2.imread(str(front_img))) if isinstance(front_img, (str, Path)) else np.asarray(front_img)
+            value = float(arr.mean())
             assert abs(value - frame % 250) < 4, (token, value, frame)
         assert worst < 1e-3, worst
         assert len(val.eval_indices()) == len(val) and val.eval_info(token)["trajectory"].shape == (10, 3)

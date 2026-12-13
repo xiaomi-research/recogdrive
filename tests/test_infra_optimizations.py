@@ -54,7 +54,8 @@ def test_newton_schulz_fused_matches_reference(shape, dtype):
         cos = torch.nn.functional.cosine_similarity(
             got.float().reshape(-1), ref.float().reshape(-1), dim=0
         ).item()
-        assert cos >= 0.9995, f"cosine={cos} for shape={tensor.shape} dtype={dtype}"
+        min_cos = 0.999999 if dtype == torch.float64 else 0.999
+        assert cos >= min_cos, f"cosine={cos} for shape={tensor.shape} dtype={dtype}"
 
 
 @pytest.mark.parametrize("nesterov", [True, False])

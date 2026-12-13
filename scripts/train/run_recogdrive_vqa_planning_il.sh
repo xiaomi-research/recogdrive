@@ -13,5 +13,5 @@ TRAIN_STAGE="${TRAIN_STAGE:-il}" LR_SCHEDULE=step CACHE_HIDDEN_STATE=False bash 
   "mixture=[{loader:navsim,weight:${PLANNING_WEIGHT:-1}},{loader:vqa,weight:${VQA_WEIGHT:-1}}]" \
   "vqa.train_jsonl=${VQA_TRAIN_JSONL}" "vqa.val_jsonl=${VQA_VAL_JSONL}" \
   "vqa.image_root=${VQA_IMAGE_ROOT:-null}" "vqa.max_length=${VQA_MAX_LENGTH:-8704}" \
-  "agent.lora_rank=${LORA_RANK:-16}" train.strategy=ddp train.precision=fp32 train.find_unused_parameters=true \
+  "agent.lora_rank=${LORA_RANK:-16}" train.strategy=ddp train.precision=fp32 train.ddp_find_unused_parameters=true \
   "train.activation_checkpointing=[${ACTIVATION_CHECKPOINT_LAYER:-${DEFAULT_CHECKPOINT_LAYER}}]" "$@"
