@@ -24,7 +24,12 @@ from navsim.planning.training.abstract_feature_target_builder import AbstractFea
 from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
 
 from drivevla.adapters.navsim.features import ReCogDriveFeatureBuilder, TrajectoryTargetBuilder
-from drivevla.models.recogdrive.backbone import RecogDriveBackbone, hidden_size_from_vlm_config
+from drivevla.models.recogdrive.backbone import (
+    RecogDriveBackbone,
+    hidden_size_from_vlm_config,
+    prepare_qwen_sample,
+    process_vision_info,
+)
 from drivevla.models.recogdrive.diffusion_planner import ReCogDriveDiffusionPlanner, make_recogdrive_config
 from drivevla.models.recogdrive.muon import Muon
 from drivevla.models.recogdrive.trajectory_utils import delta_to_waypoint, validate_training_target
@@ -58,11 +63,16 @@ def prepare_vlm_inputs(
     short_sides: Tuple[Optional[int], Optional[int]] = (None, None),
     image_augment=None,
     patch_counts: Tuple[Optional[int], Optional[int]] = (None, None),
+    *,
+    qwen_processor=None,
+    system_prompt: Optional[str] = None,
+    qwen_max_input_tokens: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Runs in dataloader workers: prompt and image paths as Python strings, so the model never reads
-    them back from GPU tensors, plus the InternVL tiles when load_tiles. `cameras` selects the
-    views of a multi-view prompt (front / other views use `short_sides`). InternVL single view stays
-    at native resolution. Qwen can carry one optional image size per selected view."""
+    them back from GPU tensors, plus the InternVL tiles when load_tiles (or Qwen vision/text tensors
+    when qwen_processor is provided). `cameras` selects the views of a multi-view prompt (front / other
+    views use `short_sides`). InternVL single view stays at native resolution. Qwen can carry one
+    optional image size per selected view."""
     views = camera_views(features)
     if cameras and any(count is not None for count in patch_counts) and set(cameras).difference(view for view, _ in views):
         raise ValueError("fixed multi-view patch budgets require all selected cameras; rebuild the multi-view cache")
@@ -89,8 +99,20 @@ def prepare_vlm_inputs(
                              for (_, path), size, count in zip(views, sizes, counts)]
         features["pixel_values"] = torch.cat(pixel_values_list, dim=0)
         features["num_patches"] = torch.tensor([pv.shape[0] for pv in pixel_values_list])
-    elif any(size is not None for size in short_sides):
-        features["image_short_sides"] = sizes
+    else:
+        if any(size is not None for size in short_sides):
+            features["image_short_sides"] = sizes
+        if qwen_processor is not None and process_vision_info is not None:
+            prepared = prepare_qwen_sample(
+                qwen_processor,
+                features["image_paths"],
+                features["vlm_question"],
+                system_prompt=system_prompt if system_prompt is not None else RecogDriveBackbone.system_prompt,
+                image_short_sides=features.get("image_short_sides"),
+                max_input_tokens=qwen_max_input_tokens,
+                image_augment=image_augment,
+            )
+            features.update(prepared)
     return features
 
 
@@ -339,15 +361,23 @@ class ReCogDriveAgent(AbstractAgent):
         training splits only."""
         if self.cache_hidden_state:
             return None
-        # Qwen consumes image paths itself; InternVL tiles are built in the dataloader workers.
+        is_qwen = self.vlm_type.lower() == "qwen"
+        qwen_processor = (
+            getattr(self.backbone, "tokenizer", None)
+            if is_qwen and self.backbone is not None
+            else None
+        )
         return functools.partial(
             prepare_vlm_inputs,
-            load_tiles=self.vlm_type.lower() != "qwen",
+            load_tiles=not is_qwen,
             num_poses=self._trajectory_sampling.num_poses,
             cameras=self.cameras,
             short_sides=self.short_sides,
             image_augment=image_augment,
             patch_counts=self.patch_counts,
+            qwen_processor=qwen_processor,
+            system_prompt=getattr(self.backbone, "system_prompt", None) if qwen_processor is not None else None,
+            qwen_max_input_tokens=getattr(self.backbone, "qwen_max_input_tokens", None) if qwen_processor is not None else None,
         )
 
     def vqa_worker_transform(self, max_length: Optional[int] = None):
@@ -528,7 +558,13 @@ class ReCogDriveAgent(AbstractAgent):
         questions = None
         num_patches_list = None
         image_paths = None
-        if not self.cache_hidden_state:
+        qwen_prepared = (
+            not self.cache_hidden_state
+            and self.vlm_type.lower() == "qwen"
+            and "qwen_input_ids" in features
+            and hasattr(self.backbone, "forward_qwen_prepared")
+        )
+        if not self.cache_hidden_state and not qwen_prepared:
             if "vlm_question" in features:
                 questions = list(features["vlm_question"])
             else:
@@ -574,10 +610,15 @@ class ReCogDriveAgent(AbstractAgent):
             vlm_ctx = torch.no_grad() if not self.vlm_trainable else contextlib.nullcontext()
             with vlm_ctx:
                 if self.vlm_type.lower() == "qwen":
-                    last_hidden_state, vl_attention_mask = self.backbone(
-                        image_paths, questions, image_short_sides=features.get("image_short_sides"),
-                        return_attention_mask=True,
-                    )
+                    if qwen_prepared:
+                        last_hidden_state, vl_attention_mask = self.backbone.forward_qwen_prepared(
+                            features, return_attention_mask=True,
+                        )
+                    else:
+                        last_hidden_state, vl_attention_mask = self.backbone(
+                            image_paths, questions, image_short_sides=features.get("image_short_sides"),
+                            return_attention_mask=True,
+                        )
                 else:
                     if "pixel_values" in features:
                         pixel_values_cat = features["pixel_values"]
@@ -627,17 +668,25 @@ class ReCogDriveAgent(AbstractAgent):
         transform = self.worker_transform()
         if transform is not None:
             features = transform(features)
-        # batch of one: per-image tiles and patch counts are already flat
+        # batch of one: per-image tiles, vision patches, and patch counts are already flat
         batch = {}
+        unstacked = {
+            "pixel_values", "qwen_pixel_values", "qwen_image_grid_thw",
+            "qwen_pixel_values_videos", "qwen_video_grid_thw", "qwen_second_per_grid_ts",
+        }
         for key, value in features.items():
+            if key in ("qwen_pad_token_id", "qwen_padding_side"):
+                continue
             if key == "num_patches":
                 batch[key] = value.tolist()
-            elif key == "pixel_values":
+            elif key in unstacked:
                 batch[key] = value
             else:
                 batch[key] = value.unsqueeze(0) if torch.is_tensor(value) else [value]
+        if "qwen_attention_mask" in batch:
+            batch["qwen_has_padding"] = False
 
-        with torch.no_grad():
+        with torch.inference_mode():
             predictions = self.forward(batch)
             poses = predictions["pred_traj"].float().cpu().squeeze(0).numpy()
 

@@ -59,7 +59,7 @@ class RotaryEmbedding(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        position_ids: torch.LongTensor,
+        position_ids: Optional[torch.LongTensor] = None,
         seq_len: Optional[int] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
@@ -67,25 +67,32 @@ class RotaryEmbedding(nn.Module):
 
         Args:
             x (torch.Tensor): A dummy tensor used only to get the device and dtype.
-            position_ids (torch.LongTensor): The positions of the tokens in the
-                sequence. Shape: (batch_size, sequence_length).
+            position_ids (Optional[torch.LongTensor]): The positions of the tokens in the
+                sequence. Shape: (batch_size, sequence_length). When None, slices the
+                contiguous range [0, seq_len) without allocating position_ids or gathering.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor]: A tuple containing the cosine and
                 sine embeddings. Shape of each: (batch_size, 1, sequence_length, dim).
         """
         if seq_len is None:
+            if position_ids is None:
+                raise ValueError("RotaryEmbedding.forward requires position_ids or seq_len")
             # Syncs the GPU; callers that know max(position_ids) + 1 on the host pass it as seq_len.
             seq_len = position_ids.max().item() + 1
         if seq_len > self.max_seq_len_cached:
             self.set_cos_sin_cache(seq_len=seq_len, device=x.device)
 
-        cos = self.cos_cached.gather(
-            2, position_ids.unsqueeze(1).unsqueeze(3).expand(-1, -1, -1, self.dim)
-        )
-        sin = self.sin_cached.gather(
-            2, position_ids.unsqueeze(1).unsqueeze(3).expand(-1, -1, -1, self.dim)
-        )
+        if position_ids is None:
+            cos = self.cos_cached[:, :, :seq_len, :]
+            sin = self.sin_cached[:, :, :seq_len, :]
+        else:
+            cos = self.cos_cached.gather(
+                2, position_ids.unsqueeze(1).unsqueeze(3).expand(-1, -1, -1, self.dim)
+            )
+            sin = self.sin_cached.gather(
+                2, position_ids.unsqueeze(1).unsqueeze(3).expand(-1, -1, -1, self.dim)
+            )
         
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 

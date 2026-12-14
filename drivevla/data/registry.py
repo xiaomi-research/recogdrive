@@ -137,20 +137,45 @@ def dataset_of(dataset):
     return dataset.dataset if isinstance(dataset, TransformedDataset) else dataset
 
 
+QWEN_CAT_FIELDS = frozenset({
+    "qwen_pixel_values",
+    "qwen_image_grid_thw",
+    "qwen_pixel_values_videos",
+    "qwen_video_grid_thw",
+    "qwen_second_per_grid_ts",
+})
+QWEN_SEQ_FIELDS = frozenset({
+    "qwen_input_ids",
+    "qwen_attention_mask",
+    "qwen_token_type_ids",
+    "qwen_mm_token_type_ids",
+})
+
+
+def _pad_1d_sequences(values, padding_value: int, padding_side: str = "left"):
+    sequences = [v.squeeze(0) if v.ndim == 2 and v.shape[0] == 1 else v for v in values]
+    if not all(v.ndim == 1 for v in sequences):
+        return None
+    if all(v.shape[0] == sequences[0].shape[0] for v in sequences):
+        return torch.stack(sequences, dim=0)
+    if padding_side == "left":
+        return rnn_utils.pad_sequence([v.flip(0) for v in sequences], batch_first=True,
+                                      padding_value=padding_value).flip(1)
+    return rnn_utils.pad_sequence(sequences, batch_first=True, padding_value=padding_value)
+
+
 def collate_field(key: str, values):
     first = values[0]
     if key == "num_patches":
         return [int(n) for v in values for n in (v.reshape(-1).tolist() if torch.is_tensor(v) else [v])]
     if not torch.is_tensor(first):
         return list(values)
-    if key in ("pixel_values", "image_grid_thw"):
+    if key in ("pixel_values", "image_grid_thw") or key in QWEN_CAT_FIELDS:
         return torch.cat(values, dim=0)
     if key in ("input_ids", "attention_mask", "labels"):
-        sequences = [v.squeeze(0) if v.ndim == 2 and v.shape[0] == 1 else v for v in values]
-        if all(v.ndim == 1 for v in sequences):
-            padding = -100 if key == "labels" else 0
-            return rnn_utils.pad_sequence([v.flip(0) for v in sequences], batch_first=True,
-                                          padding_value=padding).flip(1)
+        padded = _pad_1d_sequences(values, -100 if key == "labels" else 0, padding_side="left")
+        if padded is not None:
+            return padded
     if all(v.shape == first.shape for v in values):
         return torch.stack(values, dim=0)
     if first.dim() >= 1 and all(v.dim() == first.dim() and v.shape[1:] == first.shape[1:] for v in values):
@@ -160,7 +185,27 @@ def collate_field(key: str, values):
 
 def collate_dicts(dicts):
     keys = [key for key in dicts[0] if all(key in d for d in dicts[1:])]
-    return {key: collate_field(key, [d[key] for d in dicts]) for key in keys}
+    qwen_pad_id = int(dicts[0].get("qwen_pad_token_id", 0))
+    qwen_padding_side = str(dicts[0].get("qwen_padding_side", "right") or "right")
+    out = {}
+    for key in keys:
+        if key in ("qwen_pad_token_id", "qwen_padding_side"):
+            continue
+        values = [d[key] for d in dicts]
+        if key in QWEN_SEQ_FIELDS and torch.is_tensor(values[0]):
+            pad_val = qwen_pad_id if key == "qwen_input_ids" else 0
+            padded = _pad_1d_sequences(values, pad_val, padding_side=qwen_padding_side)
+            if padded is not None:
+                out[key] = padded
+                continue
+        out[key] = collate_field(key, values)
+    if "qwen_attention_mask" in out and torch.is_tensor(out["qwen_attention_mask"]):
+        raw_masks = [d["qwen_attention_mask"] for d in dicts]
+        first_len = raw_masks[0].shape[-1]
+        out["qwen_has_padding"] = any(
+            mask.shape[-1] != first_len or not bool(mask.all()) for mask in raw_masks
+        )
+    return out
 
 
 def collate(batch):
@@ -348,7 +393,10 @@ def tile_costs(dataset):
         return None
     tiles, start = [], 0
     for size in sizes:
-        pixels = dataset[start][0].get("pixel_values")
+        sample_features = dataset[start][0]
+        pixels = sample_features.get("pixel_values")
+        if pixels is None:
+            pixels = sample_features.get("qwen_pixel_values")
         if pixels is None:
             return None
         tiles.append(pixels.shape[0])

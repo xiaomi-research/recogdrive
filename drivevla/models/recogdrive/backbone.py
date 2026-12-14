@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 import os
 from typing import List, Optional, Union
@@ -74,6 +76,66 @@ def qwen_image_content(paths, short_sides=None):
             item.update(resized_width=round(width * scale), resized_height=round(height * scale))
         content.append(item)
     return content
+
+
+def prepare_qwen_sample(
+    processor,
+    image_paths,
+    question: str,
+    system_prompt: str,
+    image_short_sides=None,
+    max_input_tokens: Optional[int] = None,
+    image_augment=None,
+) -> dict:
+    """Run Qwen image decoding, resizing, vision processing and tokenization in a DataLoader worker."""
+    if process_vision_info is None:
+        raise ImportError("qwen_vl_utils is required for Qwen-VL preprocessing.")
+    paths = [image_paths] if isinstance(image_paths, (str, Image.Image)) else list(image_paths)
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": [
+                *qwen_image_content(paths, image_short_sides),
+                {"type": "text", "text": question.replace("<image>\n", "").replace("<image>", "")},
+            ],
+        },
+    ]
+    text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    image_inputs, video_inputs = process_vision_info(messages)
+    if image_augment is not None and image_inputs:
+        image_inputs = [image_augment(img) for img in image_inputs]
+    model_inputs = processor(
+        text=[text],
+        images=image_inputs,
+        videos=video_inputs or None,
+        padding=False,
+        return_attention_mask=True,
+        return_tensors="pt",
+    )
+    if max_input_tokens is not None and model_inputs["input_ids"].shape[-1] > max_input_tokens:
+        raise ValueError(
+            f"Qwen prompt exceeds qwen_max_input_tokens={max_input_tokens}; reduce the image sizes or camera count"
+        )
+    tok = getattr(processor, "tokenizer", processor)
+    pad_token_id = getattr(tok, "pad_token_id", None)
+    if pad_token_id is None:
+        pad_token_id = getattr(tok, "eos_token_id", None)
+    if pad_token_id is None:
+        pad_token_id = 0
+    padding_side = str(getattr(tok, "padding_side", "right") or "right")
+    out = {
+        "qwen_pad_token_id": int(pad_token_id),
+        "qwen_padding_side": padding_side,
+    }
+    for key, value in model_inputs.items():
+        if not torch.is_tensor(value):
+            continue
+        if key in ("input_ids", "attention_mask", "token_type_ids", "mm_token_type_ids"):
+            out[f"qwen_{key}"] = value.squeeze(0) if value.ndim == 2 and value.shape[0] == 1 else value
+        else:
+            out[f"qwen_{key}"] = value
+    return out
 
 system_message = """
 You are a vehicle trajectory prediction model for autonomous driving. Your task is to predict the ego vehicle's 4-second trajectory based on the following inputs: multi-view images from 8 cameras, ego vehicle states (position), and discrete navigation commands. The input provides a 2-second history, and your output should ensure a safe trajectory for the next 4 seconds. Your predictions must adhere to the following metrics:
@@ -206,6 +268,9 @@ class RecogDriveBackbone(nn.Module):
             self.num_image_token = 256
 
         elif self.model_type == 'qwen':
+            if torch.device(self.device).type == "cuda":
+                torch.backends.cuda.enable_flash_sdp(True)
+                torch.backends.cuda.enable_mem_efficient_sdp(True)
             qwen_model_cls = resolve_qwen_model_class(checkpoint_path)
             self.model = qwen_model_cls.from_pretrained(
                 checkpoint_path,
@@ -441,6 +506,31 @@ class RecogDriveBackbone(nn.Module):
 
         # The generation model's own hidden_states[-1]: for Qwen3-VL it is the last decoder layer before the final
         # norm, unlike self.model.model's. logits_to_keep=1 leaves the LM head one position instead of every token.
+        hidden = self.model(**model_inputs, output_hidden_states=True, use_cache=False, logits_to_keep=1).hidden_states[-1]
+        if return_attention_mask:
+            return hidden, model_inputs["attention_mask"].bool() if has_padding else None
+        return hidden
+
+    def forward_qwen_prepared(self, features: dict, return_attention_mask: bool = False):
+        """Forward pass on Qwen tensors pre-processed by DataLoader workers and prefetched to device."""
+        device = torch.device(self.device)
+        model_inputs = {}
+        for key, value in features.items():
+            if not key.startswith("qwen_") or not torch.is_tensor(value):
+                continue
+            name = key[len("qwen_"):]
+            if value.device != device:
+                if device.type == "cuda" and value.device.type == "cpu":
+                    value = value.pin_memory().to(device, non_blocking=True)
+                else:
+                    value = value.to(device, non_blocking=(device.type == "cuda"))
+            model_inputs[name] = value
+        limit = self.qwen_max_input_tokens
+        if limit is not None and model_inputs["input_ids"].shape[-1] > limit:
+            raise ValueError(f"Qwen prompt exceeds qwen_max_input_tokens={limit}; reduce the image sizes or camera count")
+        has_padding = features.get("qwen_has_padding")
+        if return_attention_mask and has_padding is None:
+            has_padding = not model_inputs["attention_mask"].all().item()
         hidden = self.model(**model_inputs, output_hidden_states=True, use_cache=False, logits_to_keep=1).hidden_states[-1]
         if return_attention_mask:
             return hidden, model_inputs["attention_mask"].bool() if has_padding else None

@@ -239,23 +239,48 @@ def _answer_hf(
     if tokenizer.eos_token_id is not None:
         gen_config["pad_token_id"] = tokenizer.eos_token_id
 
+    has_batch_chat = batch_size > 1 and callable(getattr(vlm, "batch_chat", None))
     with torch.inference_mode():
-        for sample in samples:
-            images = _load_pil_images(sample["images"])
-            if not images:
-                yield sample["id"], None
+        for start in range(0, len(samples), max(1, batch_size)):
+            chunk = samples[start:start + max(1, batch_size)]
+            prepared: List[Tuple[str, str, List[torch.Tensor], List[int]]] = []
+            for sample in chunk:
+                images = _load_pil_images(sample["images"])
+                if not images:
+                    yield sample["id"], None
+                    continue
+                tiles = [load_internvl_image(img) for img in images]
+                prepared.append((sample["id"], sample["prompt"], tiles, [int(t.shape[0]) for t in tiles]))
+            if not prepared:
                 continue
-            tiles = [load_internvl_image(img) for img in images]
-            num_patches_list = [int(t.shape[0]) for t in tiles]
-            pixel_values = torch.cat(tiles, dim=0).to(device=device, dtype=dtype, non_blocking=(device.type == "cuda"))
-            response = vlm.chat(
-                tokenizer,
-                pixel_values,
-                sample["prompt"],
-                generation_config=gen_config,
-                num_patches_list=num_patches_list,
-            )
-            yield sample["id"], str(response).strip()
+            if has_batch_chat and len(prepared) > 1 and all(len(item[2]) == 1 for item in prepared):
+                pixel_values = torch.cat([item[2][0] for item in prepared], dim=0).to(
+                    device=device, dtype=dtype, non_blocking=(device.type == "cuda")
+                )
+                questions = [item[1] for item in prepared]
+                num_patches_list = [item[3][0] for item in prepared]
+                responses = vlm.batch_chat(
+                    tokenizer,
+                    pixel_values,
+                    num_patches_list=num_patches_list,
+                    questions=questions,
+                    generation_config=gen_config,
+                )
+                for (sample_id, _, _, _), response in zip(prepared, responses):
+                    yield sample_id, str(response).strip()
+            else:
+                for sample_id, prompt, tiles, num_patches_list in prepared:
+                    pixel_values = torch.cat(tiles, dim=0).to(
+                        device=device, dtype=dtype, non_blocking=(device.type == "cuda")
+                    )
+                    response = vlm.chat(
+                        tokenizer,
+                        pixel_values,
+                        prompt,
+                        generation_config=gen_config,
+                        num_patches_list=num_patches_list,
+                    )
+                    yield sample_id, str(response).strip()
 
 
 def answer(

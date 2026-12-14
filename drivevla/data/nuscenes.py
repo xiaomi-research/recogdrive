@@ -162,10 +162,17 @@ class NuScenesDataset(Dataset):
 class NuScenesLMDBDataset(Dataset):
     """Read a nuScenes split packed in unified `drivevla.lmdb` format."""
 
-    def __init__(self, split_path: Path, future: int, target_builders=None, local_cache_dir=None):
+    def __init__(self, split_path: Path, future: int, target_builders=None, local_cache_dir=None,
+                 *, decode_images: bool = True, views=None, fallback_first_view: bool = False):
         from drivevla.data.lmdb_store import LMDBShardReader
 
-        self.reader = LMDBShardReader(split_path, mirror_root=local_cache_dir)
+        self.reader = LMDBShardReader(
+            split_path,
+            mirror_root=local_cache_dir,
+            views=views,
+            fallback_first_view=fallback_first_view,
+        )
+        self.decode_images = bool(decode_images)
         self.tokens = list(self.reader.tokens)
         self.future = int(future)
         self.target_builders = target_builders
@@ -180,7 +187,7 @@ class NuScenesLMDBDataset(Dataset):
         from navsim.planning.training.dataset import transform_targets_after_load
 
         token = self.tokens[idx]
-        features, targets, _, images = self.reader.read_sample(token, decode_images=True)
+        features, targets, _, images = self.reader.read_sample(token, decode_images=self.decode_images)
         if images:
             features["camera_paths"] = list(images.items())
         traj = targets["trajectory"]
@@ -199,12 +206,13 @@ def nuscenes_loader(cfg, agent, split: str):
         raise ValueError(f"nuScenes loader supports train/val splits, got {split!r}")
     if getattr(agent, "cache_hidden_state", False):
         raise ValueError("nuscenes loader feeds images; set agent.cache_hidden_state=False")
-    from drivevla.data.lmdb_store import is_lmdb_split
+    from drivevla.data.lmdb_store import agent_lmdb_image_options, is_lmdb_split
 
     split_name = "train" if split == "train" else "val"
     cache_path = OmegaConf.select(cfg, "nuscenes.cache_path") or OmegaConf.select(cfg, "nuscenes.root")
     if cache_path:
         base = Path(str(cache_path)).expanduser().resolve()
+        decode_images, views, fallback_first = agent_lmdb_image_options(agent)
         for candidate in (base / split_name, base):
             if is_lmdb_split(candidate):
                 return NuScenesLMDBDataset(
@@ -212,6 +220,9 @@ def nuscenes_loader(cfg, agent, split: str):
                     horizon(agent),
                     agent.get_target_builders(),
                     local_cache_dir=OmegaConf.select(cfg, "local_cache_dir", default=None),
+                    decode_images=decode_images,
+                    views=views,
+                    fallback_first_view=fallback_first,
                 )
     root = OmegaConf.select(cfg, "nuscenes.root")
     if not root:

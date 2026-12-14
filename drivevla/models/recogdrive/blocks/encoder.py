@@ -1,3 +1,4 @@
+import math
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -47,7 +48,7 @@ class SinusoidalPositionalEncoding(nn.Module):
         device = timesteps.device
         half_dim = self.embedding_dim // 2
 
-        exponent = -torch.log(torch.tensor(10000.0)) / half_dim
+        exponent = -math.log(10000.0) / half_dim
         exponent = torch.arange(half_dim, dtype=torch.float32, device=device) * exponent
 
         freqs = timesteps.unsqueeze(-1) * torch.exp(exponent).unsqueeze(0)

@@ -238,6 +238,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         if not math.isfinite(temp) or temp < 0.0:
             raise ValueError(f"flow_cfg.noise_temperature must be finite and >= 0, got {temp!r}")
         self.beta_dist = Beta(cfg.noise_beta_alpha, cfg.noise_beta_beta)
+        self._device_beta_dists: Dict[torch.device, Beta] = {}
         self.num_timestep_buckets = cfg.num_timestep_buckets
 
     def init_ddpm_sampler(self, cfg: DDPMConfig):
@@ -421,7 +422,23 @@ class ReCogDriveDiffusionPlanner(nn.Module):
     def sample_time(self, batch_size, device, dtype):
         """Samples time for training based on the sampling method."""
         if self.config.sampling_method == 'flow':
-            sample = self.beta_dist.sample([batch_size]).to(device, dtype=dtype)
+            dev = torch.device(device)
+            if dev.type == "cpu":
+                dist = self.beta_dist
+            else:
+                dists = getattr(self, "_device_beta_dists", None)
+                if dists is None:
+                    dists = {}
+                    self._device_beta_dists = dists
+                dist = dists.get(dev)
+                if dist is None:
+                    cfg = self.config.flow_cfg
+                    dist = Beta(
+                        torch.tensor(cfg.noise_beta_alpha, device=dev, dtype=torch.float32),
+                        torch.tensor(cfg.noise_beta_beta, device=dev, dtype=torch.float32),
+                    )
+                    dists[dev] = dist
+            sample = dist.sample([batch_size]).to(dtype=dtype)
             return (self.config.flow_cfg.noise_s - sample) / self.config.flow_cfg.noise_s
         elif self.config.sampling_method in ['ddpm', 'ddim']:
             return torch.randint(0, self.ddpm_num_train_timesteps, (batch_size,), device=device).long()
@@ -429,27 +446,49 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             raise ValueError(f"Unsupported sampling method: {self.config.sampling_method}")
 
 
-    def _decode_actions(
-        self, action_features: torch.Tensor, timesteps: torch.Tensor, vl_features: torch.Tensor,
-        his_traj_features: torch.Tensor, ego_status_features: torch.Tensor, vl_attention_mask: Optional[torch.Tensor],
-    ) -> torch.Tensor:
-        """Use the same valid image/text tokens for pooling and every cross-attention layer."""
+    def _prepare_vl_context(
+        self,
+        vl_features: torch.Tensor,
+        num_queries: int,
+        vl_attention_mask: Optional[torch.Tensor],
+        *,
+        precompute_kv: bool = False,
+    ):
+        """Mask, pool, and optionally precompute cross-attention (K, V) once per scene batch."""
         if vl_attention_mask is None:
+            masked_vl = vl_features
             pooled = vl_features.mean(1)
         else:
             if vl_attention_mask.shape != vl_features.shape[:2]:
                 raise ValueError("vl_attention_mask must match the scene and token dimensions of vl_features")
             vl_attention_mask = vl_attention_mask.to(device=vl_features.device, dtype=torch.bool)
-            vl_features = vl_features.masked_fill(~vl_attention_mask.unsqueeze(-1), 0)
-            accum_dtype = torch.float32 if vl_features.dtype in (torch.float16, torch.bfloat16) else vl_features.dtype
+            masked_vl = vl_features.masked_fill(~vl_attention_mask.unsqueeze(-1), 0)
+            accum_dtype = torch.float32 if masked_vl.dtype in (torch.float16, torch.bfloat16) else masked_vl.dtype
             count = vl_attention_mask.sum(1, keepdim=True).clamp_min(1)
-            pooled = (vl_features.sum(1, dtype=accum_dtype) / count).to(vl_features.dtype)
-        pooled = pooled.repeat_interleave(his_traj_features.shape[0] // vl_features.shape[0], 0)
+            pooled = (masked_vl.sum(1, dtype=accum_dtype) / count).to(masked_vl.dtype)
+        repeat_factor = num_queries // masked_vl.shape[0]
+        if repeat_factor > 1:
+            pooled = pooled.repeat_interleave(repeat_factor, 0)
         pooled = pooled.unsqueeze(1).repeat(1, self.config.action_horizon, 1)
+        cross_kv_cache = self.model.precompute_cross_kv(masked_vl) if precompute_kv else None
+        return masked_vl, pooled, vl_attention_mask, cross_kv_cache
+
+    def _decode_actions(
+        self, action_features: torch.Tensor, timesteps: torch.Tensor, vl_features: torch.Tensor,
+        his_traj_features: torch.Tensor, ego_status_features: torch.Tensor, vl_attention_mask: Optional[torch.Tensor],
+        prepared_vl=None,
+    ) -> torch.Tensor:
+        """Use the same valid image/text tokens for pooling and every cross-attention layer."""
+        if prepared_vl is None:
+            masked_vl, pooled, vl_attention_mask, cross_kv_cache = self._prepare_vl_context(
+                vl_features, his_traj_features.shape[0], vl_attention_mask, precompute_kv=False,
+            )
+        else:
+            masked_vl, pooled, vl_attention_mask, cross_kv_cache = prepared_vl
         fused = self.fusion_projector(torch.cat((his_traj_features, pooled, action_features), dim=2))
-        output = self.model(hidden_states=fused, encoder_hidden_states=vl_features,
+        output = self.model(hidden_states=fused, encoder_hidden_states=masked_vl,
                             conditioning_features=ego_status_features, timesteps=timesteps,
-                            encoder_attention_mask=vl_attention_mask)
+                            encoder_attention_mask=vl_attention_mask, cross_kv_cache=cross_kv_cache)
         return self.action_decoder(output)
 
     def p_mean_variance(
@@ -462,6 +501,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         ego_status_features: torch.Tensor,
         deterministic: bool = True,
         vl_attention_mask: Optional[torch.Tensor] = None,
+        prepared_vl=None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Calculates the mean and log variance of the reverse process p(x_{t-1} | x_t).
@@ -471,13 +511,12 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         x = x.to(model_dtype)
         action_features = self.action_encoder(x, t)
         if hasattr(self, 'position_embedding'):
-            pos_ids = torch.arange(action_features.shape[1], device=x.device)
-            action_features = action_features + self.position_embedding(pos_ids)
+            action_features = action_features + self.position_embedding.weight[:action_features.shape[1]]
 
         # Schedule arithmetic stays in fp32: in bf16, alphas close to 1 round to 1 and 1 - alpha becomes 0.
         f32 = torch.float32
         pred_noise = self._decode_actions(action_features, t, vl_features, his_traj_features, ego_status_features,
-                                          vl_attention_mask).float()
+                                          vl_attention_mask, prepared_vl=prepared_vl).float()
         x = x.float()
 
         if self.config.sampling_method == 'ddpm':
@@ -530,14 +569,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         his_traj_features: torch.Tensor,
         ego_status_features: torch.Tensor,
         vl_attention_mask: Optional[torch.Tensor] = None,
+        prepared_vl=None,
     ) -> torch.Tensor:
         action_features = self.action_encoder(actions, t_batch)
         if hasattr(self, 'position_embedding'):
-            pos_ids = torch.arange(action_features.shape[1], device=actions.device)
-            action_features = action_features + self.position_embedding(pos_ids)
+            action_features = action_features + self.position_embedding.weight[:action_features.shape[1]]
 
         return self._decode_actions(action_features, t_batch, vl_features, his_traj_features, ego_status_features,
-                                    vl_attention_mask)
+                                    vl_attention_mask, prepared_vl=prepared_vl)
 
     def flow_sde_step_with_logprob(
         self,
@@ -574,10 +613,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             transition_std = (std_dev_t * torch.sqrt(dt)).clamp(min=1e-6)
 
             if next_sample is None:
-                next_sample = mean + transition_std * torch.randn_like(sample_f)
+                next_sample_out = (mean + transition_std * torch.randn_like(sample_f)).to(sample.dtype)
+                next_sample_f = next_sample_out.float()
+            else:
+                next_sample_out = next_sample.to(sample.dtype)
+                next_sample_f = next_sample
 
             log_prob = (
-                -((next_sample.detach() - mean) ** 2) / (2.0 * transition_std.square())
+                -((next_sample_f.detach() - mean) ** 2) / (2.0 * transition_std.square())
                 - torch.log(transition_std)
                 - 0.5 * math.log(2.0 * math.pi)
             )
@@ -586,10 +629,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             transition_std = std_dev_t.clamp(min=1e-6)
 
             if next_sample is None:
-                next_sample = mean + transition_std * torch.randn_like(sample_f)
+                next_sample_out = (mean + transition_std * torch.randn_like(sample_f)).to(sample.dtype)
+                next_sample_f = next_sample_out.float()
+            else:
+                next_sample_out = next_sample.to(sample.dtype)
+                next_sample_f = next_sample
 
             log_prob = (
-                -((next_sample.detach() - mean) ** 2) / (2.0 * transition_std.square())
+                -((next_sample_f.detach() - mean) ** 2) / (2.0 * transition_std.square())
                 - torch.log(transition_std)
                 - 0.5 * math.log(2.0 * math.pi)
             )
@@ -597,7 +644,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             raise ValueError(f"Unsupported flow_sde_type: {sde_type!r}")
 
         log_prob = log_prob.mean(dim=tuple(range(1, log_prob.ndim)))
-        return next_sample.to(sample.dtype), log_prob, mean, std_dev_t
+        return next_sample_out, log_prob, mean, std_dev_t
 
     def forward(self, vl_features: torch.Tensor, action_input: BatchFeature) -> BatchFeature:
         """
@@ -648,8 +695,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
         action_features = self.action_encoder(noisy_actions, t_discrete)
         if hasattr(self, 'position_embedding'):
-            pos_ids = torch.arange(action_features.shape[1], device=gt_actions.device)
-            action_features += self.position_embedding(pos_ids)
+            action_features = action_features + self.position_embedding.weight[:action_features.shape[1]]
         prediction = self._decode_actions(action_features, t_discrete, vl_embeds, his_traj_features,
                                           ego_status_features, getattr(action_input, "vl_attention_mask", None))
         loss = F.mse_loss(prediction, target, reduction='mean')
@@ -693,6 +739,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
         B, D = vl_embeds.shape[0], self.config.action_dim
         device, dtype = vl_embeds.device, vl_embeds.dtype
+        prepared_vl = self._prepare_vl_context(vl_embeds, B, vl_attention_mask, precompute_kv=True)
 
         if init_actions is not None:
             current_actions = init_actions
@@ -721,7 +768,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                 t = torch.full((B,), idx, device=device, dtype=torch.long)
                 flow_in = current_actions.to(dtype) if fp32_ode else current_actions
                 pred_flow = self.predict_flow(flow_in, t, vl_embeds, history_embeds, ego_embeds,
-                                              vl_attention_mask)
+                                              vl_attention_mask, prepared_vl=prepared_vl)
                 if fp32_ode:
                     current_actions = current_actions + dt * pred_flow.float()
                 else:
@@ -735,7 +782,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
                 mean, logvar, _ = self.p_mean_variance(
                     current_actions, t_batch, index_batch, vl_embeds, history_embeds, ego_embeds, deterministic,
-                    vl_attention_mask,
+                    vl_attention_mask, prepared_vl=prepared_vl,
                 )
 
                 noise_sample = torch.randn_like(current_actions)
@@ -765,7 +812,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
                 mean, logvar, _ = self.p_mean_variance(
                     current_actions, t_batch, index_batch, vl_embeds, history_embeds, ego_embeds, deterministic,
-                    vl_attention_mask,
+                    vl_attention_mask, prepared_vl=prepared_vl,
                 )
 
                 std = torch.exp(0.5 * logvar)
@@ -833,6 +880,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         ego_status_features = self.ego_status_encoder(
             ego_status_features       
         )
+        prepared_vl = self._prepare_vl_context(vl_features, B, vl_attention_mask, precompute_kv=True)
 
         current_actions = init_actions if init_actions is not None else torch.randn(
             (B, self.config.action_horizon, D), device=device, dtype=dtype
@@ -846,7 +894,8 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                 idx = int(step / self.config.num_inference_steps * self.config.flow_cfg.num_timestep_buckets)
                 t_batch = torch.full((B,), idx, device=device, dtype=torch.long)
                 pred_flow = self.predict_flow(
-                    current_actions, t_batch, vl_features, his_traj_features, ego_status_features, vl_attention_mask
+                    current_actions, t_batch, vl_features, his_traj_features, ego_status_features,
+                    vl_attention_mask, prepared_vl=prepared_vl,
                 )
 
                 if deterministic:
@@ -876,7 +925,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
                 mean, logvar, _ = self.p_mean_variance(
                     current_actions, t_batch, index_batch, vl_features, his_traj_features, ego_status_features,
-                    deterministic, vl_attention_mask,
+                    deterministic, vl_attention_mask, prepared_vl=prepared_vl,
                 )
 
                 std = torch.exp(0.5 * logvar).to(dtype)
@@ -903,6 +952,11 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                 if i == len(timesteps) - 1 and hasattr(self, 'final_action_clip_value') and self.final_action_clip_value is not None:
                     current_actions = current_actions.clamp_(-self.final_action_clip_value, self.final_action_clip_value)
                 
+                if return_log_probs:
+                    min_std = getattr(self, "min_logprob_denoising_std", 0.1)
+                    std_lp = torch.exp(0.5 * logvar).clamp(min=min_std)
+                    log_probs.append(Normal(mean, std_lp, validate_args=False).log_prob(current_actions))
+
                 denoising_chain.append(current_actions.clone())
         else:
             raise ValueError(f"Unsupported sampling method: {self.config.sampling_method}")
@@ -911,8 +965,13 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         chain_tensor = torch.stack(denoising_chain, dim=1)
 
         if return_log_probs:
-            log_prob_tensor = torch.stack(log_probs, dim=1) if log_probs else None
-            log_prob_tensor = log_prob_tensor.detach() if log_prob_tensor is not None else None
+            if log_probs:
+                log_prob_tensor = torch.stack(log_probs, dim=1)
+                if self.config.sampling_method != "flow":
+                    log_prob_tensor = log_prob_tensor.reshape(-1, self.config.action_horizon, D)
+                log_prob_tensor = log_prob_tensor.detach()
+            else:
+                log_prob_tensor = None
             return chain_tensor.detach(), final_actions.detach(), log_prob_tensor
         return chain_tensor.detach(), final_actions.detach()
 
@@ -1036,12 +1095,17 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         mask_args = {"vl_attention_mask": vl_attention_mask} if vl_attention_mask is not None else {}
 
         with torch.no_grad():
-            chains, trajs = self.sample_chain(
-                vl_features, his_rep, status_rep, deterministic=False, **mask_args
+            sampled = self.sample_chain(
+                vl_features, his_rep, status_rep, deterministic=False, return_log_probs=True, **mask_args
             )
-            old_logprobs = self.flat_step_logprob(
-                self.get_logprobs(vl_features, his_rep, status_rep, chains, deterministic=False, **mask_args)
-            )
+            if len(sampled) == 3 and sampled[2] is not None:
+                chains, trajs, raw_old_logprobs = sampled
+            else:
+                chains, trajs = sampled[:2]
+                raw_old_logprobs = self.get_logprobs(
+                    vl_features, his_rep, status_rep, chains, deterministic=False, **mask_args
+                )
+            old_logprobs = self.flat_step_logprob(raw_old_logprobs)
 
         tokens_rep = [tok for tok in tokens_list for _ in range(G)]
         if self.reward_fn is None:

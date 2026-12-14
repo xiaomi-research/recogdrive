@@ -1,4 +1,5 @@
 import time
+from typing import Optional
 
 import torch
 
@@ -33,10 +34,17 @@ class DevicePrefetcher:
     `wait_s` accumulates the time the training loop spent blocked on the DataLoader.
     """
 
-    def __init__(self, loader, device: torch.device):
+    def __init__(self, loader, device: torch.device, overlap: Optional[bool] = None):
         self.loader = loader
         self.device = device
         self.wait_s = 0.0
+        if overlap is None:
+            # Overlap batch k+1 fetch+H2D with batch k compute when worker processes own dataset RNG
+            # (num_workers > 0), preserving exact main-process RNG order for num_workers=0 tests/resume.
+            num_workers = int(getattr(loader, "num_workers", 0) or 0)
+            self.overlap = device.type == "cuda" and num_workers > 0
+        else:
+            self.overlap = bool(overlap) and device.type == "cuda"
 
     def __len__(self):
         return len(self.loader)
@@ -62,6 +70,11 @@ class DevicePrefetcher:
                 current = torch.cuda.current_stream(self.device)
                 current.wait_stream(stream)
                 record_stream(pending, current)
-            batch, pending = pending, None
-            yield batch
-            pending = self.next_batch(iterator, stream)
+            batch = pending
+            if self.overlap:
+                pending = self.next_batch(iterator, stream)
+                yield batch
+            else:
+                pending = None
+                yield batch
+                pending = self.next_batch(iterator, stream)

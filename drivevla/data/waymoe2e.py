@@ -287,7 +287,8 @@ class WaymoE2ECacheOnlyDataset(torch.utils.data.Dataset):
     """Samples from `<cache_path>/<split>/<token>/{features,targets}.gz` or sharded LMDB `<cache_path>/<split>/shards/`."""
 
     def __init__(self, cache_path: str, split: str, future: int = 8, target_builders=None,
-                 labelled_only: bool = False, local_cache_dir=None):
+                 labelled_only: bool = False, local_cache_dir=None,
+                 *, decode_images: bool = True, views=None, fallback_first_view: bool = False):
         from drivevla.data.lmdb_store import LMDBShardReader, is_lmdb_split
 
         self.cache_path = Path(cache_path).expanduser().resolve()
@@ -306,9 +307,15 @@ class WaymoE2ECacheOnlyDataset(torch.utils.data.Dataset):
         self.target_builders = target_builders
         self._lmdb_reader = None
         self._lmdb_tokens = None
+        self._decode_images = bool(decode_images)
 
         if is_lmdb_split(split_path):
-            reader = LMDBShardReader(split_path, mirror_root=local_cache_dir)
+            reader = LMDBShardReader(
+                split_path,
+                mirror_root=local_cache_dir,
+                views=views,
+                fallback_first_view=fallback_first_view,
+            )
             tokens = [tok for tok in reader.tokens if not self.labelled_only or reader.has_eval(tok)]
             if self.labelled_only and not tokens:
                 raise ValueError(f"no rater-labelled WOD-E2E frames in training cache split {split_path}")
@@ -337,7 +344,7 @@ class WaymoE2ECacheOnlyDataset(torch.utils.data.Dataset):
         reader = getattr(self, "_lmdb_reader", None)
         if reader is not None:
             token = self._lmdb_tokens[index]
-            features, targets, _, images = reader.read_sample(token, decode_images=True)
+            features, targets, _, images = reader.read_sample(token, decode_images=getattr(self, "_decode_images", True))
             if images:
                 features["camera_paths"] = list(images.items())
             sample_label = token
@@ -388,6 +395,9 @@ def waymoe2e_loader(cfg, agent, split: str):
         raise ValueError("Waymo developer RFS RL requires GRPO and labelled-only training on the exact 'val' cache split")
     if not dev_rfs and labelled_only and cache_split.lower() in {"val", "valid", "validation", "test", "testing", "eval", "evaluation"}:
         raise ValueError(f"labelled-only Waymo training cannot read validation/test cache split {cache_split!r}")
+    from drivevla.data.lmdb_store import agent_lmdb_image_options
+
+    decode_images, views, fallback_first = agent_lmdb_image_options(agent)
     return WaymoE2ECacheOnlyDataset(
         cache_path=cfg.cache_path,
         split=cache_split,
@@ -395,6 +405,9 @@ def waymoe2e_loader(cfg, agent, split: str):
         target_builders=agent.get_target_builders(),
         labelled_only=labelled_only,
         local_cache_dir=OmegaConf.select(cfg, "local_cache_dir", default=None),
+        decode_images=decode_images,
+        views=views,
+        fallback_first_view=fallback_first,
     )
 
 

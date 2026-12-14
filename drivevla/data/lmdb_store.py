@@ -173,6 +173,37 @@ def _write_index_parquet(path: Path, records: Sequence[Mapping[str, Any]]) -> Op
     return path
 
 
+_TURBOJPEG_LOCK = threading.Lock()
+_TURBOJPEG_INSTANCE = None
+_TURBOJPEG_PID: Optional[int] = None
+
+
+def _get_turbojpeg():
+    global _TURBOJPEG_INSTANCE, _TURBOJPEG_PID
+    pid = os.getpid()
+    if _TURBOJPEG_INSTANCE is not None and _TURBOJPEG_PID == pid:
+        return _TURBOJPEG_INSTANCE
+    with _TURBOJPEG_LOCK:
+        if _TURBOJPEG_INSTANCE is None or _TURBOJPEG_PID != pid:
+            from turbojpeg import TurboJPEG
+
+            _TURBOJPEG_INSTANCE = TurboJPEG()
+            _TURBOJPEG_PID = pid
+        return _TURBOJPEG_INSTANCE
+
+
+def agent_lmdb_image_options(agent) -> Tuple[bool, Optional[Tuple[str, ...]], bool]:
+    """Return `(decode_images, views, fallback_first_view)` requested by `agent` for lazy LMDB decoding."""
+    if getattr(agent, "cache_hidden_state", False):
+        return False, None, False
+    cameras = getattr(agent, "cameras", None)
+    if cameras:
+        return True, tuple(str(v) for v in cameras), False
+    if getattr(agent, "cam_type", None) == "single":
+        return True, ("front",), True
+    return True, None, False
+
+
 def decode_image_bytes(
     raw: bytes,
     *,
@@ -205,9 +236,9 @@ def decode_image_bytes(
         return Image.fromarray(rgb, mode="RGB") if out_mode == "pil" else rgb
     if dec_mode == "turbojpeg":
         try:
-            from turbojpeg import TJPF_RGB, TurboJPEG
+            from turbojpeg import TJPF_RGB
 
-            rgb = np.ascontiguousarray(TurboJPEG().decode(raw, pixel_format=TJPF_RGB))
+            rgb = np.ascontiguousarray(_get_turbojpeg().decode(raw, pixel_format=TJPF_RGB))
             return Image.fromarray(rgb, mode="RGB") if out_mode == "pil" else rgb
         except ImportError:
             return decode_image_bytes(raw, decoder="pil", output=out_mode)
@@ -466,6 +497,7 @@ class LMDBShardReader:
         image_decoder: str = "pil",
         image_output: str = "pil",
         views: Optional[Sequence[str]] = None,
+        fallback_first_view: bool = False,
     ) -> None:
         _require_lmdb()
         self.split_root = Path(split_root).expanduser().resolve()
@@ -476,6 +508,7 @@ class LMDBShardReader:
         self.image_decoder = str(image_decoder).lower()
         self.image_output = str(image_output).lower()
         self.views = tuple(str(v) for v in views) if views is not None else None
+        self.fallback_first_view = bool(fallback_first_view)
 
         index_path = self.split_root / INDEX_FILENAME
         if not index_path.is_file():
@@ -647,9 +680,13 @@ class LMDBShardReader:
 
                 stored_views = self._pop_embedded_views(features)
                 if stored_views is not None and decode_images:
-                    for view in stored_views:
-                        if wanted_views is not None and view not in wanted_views:
-                            continue
+                    if wanted_views is not None:
+                        selected = [view for view in stored_views if view in wanted_views]
+                        if not selected and self.fallback_first_view and stored_views:
+                            selected = stored_views[:1]
+                    else:
+                        selected = stored_views
+                    for view in selected:
                         img_raw = txn.get(f"{token}/img/{view}".encode("utf-8"))
                         if img_raw is None:
                             raise KeyError(f"Missing embedded image {view!r} for token {token!r}")

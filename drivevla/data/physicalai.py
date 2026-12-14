@@ -294,12 +294,18 @@ def physicalai_loader(cfg, agent, split: str):
     root = OmegaConf.select(cfg, "physicalai.root")
     if not root:
         raise ValueError("set physicalai.root to a cache built by python -m drivevla.data.physicalai")
+    from drivevla.data.lmdb_store import agent_lmdb_image_options
+
+    decode_images, views, fallback_first = agent_lmdb_image_options(agent)
     return WaymoE2ECacheOnlyDataset(
         root,
         "train" if split == "train" else "val",
         horizon(agent),
         agent.get_target_builders(),
         local_cache_dir=OmegaConf.select(cfg, "local_cache_dir", default=None),
+        decode_images=decode_images,
+        views=views,
+        fallback_first_view=fallback_first,
     )
 
 

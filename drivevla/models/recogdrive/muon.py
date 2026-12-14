@@ -279,10 +279,14 @@ class Muon(Optimizer):
                         del update
                     results = orthogonalize_via_newton_schulz(stacked, ns_steps, in_place=True)
                     del stacked
-                    for idx, param in enumerate(chunk):
-                        scale = update_scale(param, rms)
-                        target = self.master(param)
-                        target.add_(results[idx].reshape_as(target), alpha=-lr * scale)
+                    scale = update_scale(chunk[0], rms)
+                    targets = [self.master(param) for param in chunk]
+                    if targets and targets[0].dtype == results.dtype:
+                        updates = [results[idx].reshape_as(target) for idx, target in enumerate(targets)]
+                        torch._foreach_add_(targets, updates, alpha=-lr * scale)
+                    else:
+                        for idx, target in enumerate(targets):
+                            target.add_(results[idx].reshape_as(target), alpha=-lr * scale)
                     del results
 
     def sharded_muon_step(self, items: List, group: dict) -> None:
@@ -336,16 +340,22 @@ class Muon(Optimizer):
         gathered = gathered.view(world, total)
 
         owned = [i for i in range(len(params)) if i % world == rank]
-        fulls = [gathered[:, offsets[i]:offsets[i + 1]].reshape(world * chunks[i], cols[i])[:rows[i]] for i in owned]
+        fulls = [
+            gathered[:, offsets[i]:offsets[i + 1]].reshape(world * chunks[i], cols[i])[:rows[i]].clone()
+            for i in owned
+        ]
+        del gathered
+        orth_results = orthogonalize_all(fulls, group["ns_steps"])
+        del fulls
         scatter = torch.zeros(world, total, dtype=torch.bfloat16, device=device)
-        for i, result in zip(owned, orthogonalize_all(fulls, group["ns_steps"])):
+        for i, result in zip(owned, orth_results):
             if rows[i] == world * chunks[i]:
                 scatter[:, offsets[i]:offsets[i + 1]] = result.reshape(world, widths[i])
             else:
                 padded = torch.zeros(world * chunks[i], cols[i], dtype=torch.bfloat16, device=device)
                 padded[:rows[i]] = result
                 scatter[:, offsets[i]:offsets[i + 1]] = padded.view(world, widths[i])
-        del fulls, gathered
+        del orth_results
         mine = torch.empty(total, dtype=torch.bfloat16, device=device)
         dist.reduce_scatter_tensor(mine, scatter.view(-1), op=dist.ReduceOp.SUM, group=shard_group)
         del scatter

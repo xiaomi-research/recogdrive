@@ -116,10 +116,17 @@ class NavsimSamples(Dataset):
 class NavsimLMDBDataset(Dataset):
     """Read a NAVSIM split stored in unified `drivevla.lmdb` format."""
 
-    def __init__(self, split_path: Path, target_builders=None, log_names=None, local_cache_dir=None):
+    def __init__(self, split_path: Path, target_builders=None, log_names=None, local_cache_dir=None,
+                 *, decode_images: bool = True, views=None, fallback_first_view: bool = False):
         from drivevla.data.lmdb_store import LMDBShardReader
 
-        self.reader = LMDBShardReader(split_path, mirror_root=local_cache_dir)
+        self.reader = LMDBShardReader(
+            split_path,
+            mirror_root=local_cache_dir,
+            views=views,
+            fallback_first_view=fallback_first_view,
+        )
+        self.decode_images = bool(decode_images)
         self.target_builders = target_builders
         allowed = set(log_names) if log_names else None
         if allowed is not None and any(r.get("clip_id") for r in self.reader.records):
@@ -134,7 +141,7 @@ class NavsimLMDBDataset(Dataset):
         from navsim.planning.training.dataset import transform_targets_after_load
 
         token = self.tokens[index]
-        features, targets, _, images = self.reader.read_sample(token, decode_images=True)
+        features, targets, _, images = self.reader.read_sample(token, decode_images=self.decode_images)
         if images:
             features["camera_paths"] = list(images.items())
         return features, transform_targets_after_load(targets, self.target_builders), token
@@ -147,7 +154,7 @@ def navsim_loader(cfg, agent, split: str):
         return agent_inputs(cfg, agent)
     if not getattr(cfg, "use_cache_without_dataset", False):
         return NavsimSamples(navsim_scene(cfg, agent, split), horizon(agent))
-    from drivevla.data.lmdb_store import is_lmdb_split
+    from drivevla.data.lmdb_store import agent_lmdb_image_options, is_lmdb_split
 
     if cfg.force_cache_computation:
         raise AssertionError("force_cache_computation must be False when using cached data")
@@ -155,6 +162,7 @@ def navsim_loader(cfg, agent, split: str):
         raise AssertionError("cache_path must be provided when using cached data")
     cache_root = Path(cfg.cache_path).expanduser().resolve()
     logs = cfg.train_logs if split == "train" else cfg.val_logs
+    decode_images, views, fallback_first = agent_lmdb_image_options(agent)
     for candidate in (cache_root / split, cache_root):
         if is_lmdb_split(candidate):
             return NavsimSamples(
@@ -163,6 +171,9 @@ def navsim_loader(cfg, agent, split: str):
                     target_builders=agent.get_target_builders(),
                     log_names=logs,
                     local_cache_dir=OmegaConf.select(cfg, "local_cache_dir", default=None),
+                    decode_images=decode_images,
+                    views=views,
+                    fallback_first_view=fallback_first,
                 ),
                 horizon(agent),
             )

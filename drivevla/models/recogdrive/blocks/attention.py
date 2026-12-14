@@ -6,6 +6,8 @@ from typing import Optional
 from .rmsnorm import RMSNorm
 from .rope import rotate_half
 
+_is_compiling = getattr(getattr(torch, "compiler", None), "is_compiling", lambda: False)
+
 class Attention(nn.Module):
     """
     A versatile and highly configurable attention module.
@@ -46,35 +48,55 @@ class Attention(nn.Module):
             nn.Dropout(dropout)
         )
         
+    def project_kv(self, context: torch.Tensor):
+        """Project and normalize cross-attention keys and values once for reuse across denoising steps."""
+        groups = context.shape[0]
+        k = self.to_k(context).view(groups, -1, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.to_v(context).view(groups, -1, self.num_heads, self.head_dim).transpose(1, 2)
+        return self.k_norm(k), v
+
     def forward(
         self, 
         hidden_states: torch.Tensor, 
         encoder_hidden_states: Optional[torch.Tensor] = None,
         attention_mask: Optional[torch.Tensor] = None,
-        rotary_embedder: Optional[nn.Module] = None
+        rotary_embedder: Optional[nn.Module] = None,
+        kv_cache: Optional[tuple] = None,
     ) -> torch.Tensor:
         B, N_q, _ = hidden_states.shape
-        context = hidden_states if encoder_hidden_states is None else encoder_hidden_states
-        is_self_attention = encoder_hidden_states is None
-        # Cross-attention context may have fewer rows than the queries: row i serves query rows [i*r, (i+1)*r),
-        # r = B // rows, so its keys and values are projected once for all of them.
-        groups = context.shape[0]
+        is_self_attention = encoder_hidden_states is None and kv_cache is None
 
         q = self.to_q(hidden_states).view(B, N_q, self.num_heads, self.head_dim).transpose(1, 2)
-        k = self.to_k(context).view(groups, -1, self.num_heads, self.head_dim).transpose(1, 2)
-        v = self.to_v(context).view(groups, -1, self.num_heads, self.head_dim).transpose(1, 2)
-
-        q, k = self.q_norm(q), self.k_norm(k)
+        q = self.q_norm(q)
+        if kv_cache is not None:
+            k, v = kv_cache
+            groups = k.shape[0]
+        else:
+            context = hidden_states if encoder_hidden_states is None else encoder_hidden_states
+            # Cross-attention context may have fewer rows than the queries: row i serves query rows [i*r, (i+1)*r),
+            # r = B // rows, so its keys and values are projected once for all of them.
+            groups = context.shape[0]
+            k = self.to_k(context).view(groups, -1, self.num_heads, self.head_dim).transpose(1, 2)
+            v = self.to_v(context).view(groups, -1, self.num_heads, self.head_dim).transpose(1, 2)
+            k = self.k_norm(k)
         
         if rotary_embedder is not None:
-            position_ids = torch.arange(N_q, device=hidden_states.device).unsqueeze(0)
-            # BF16 fusion across RoPE changes main's rounding in iterative DDIM sampling.
-            # Keep its graph boundary for BF16; FP32 retains the host-known length fast path.
-            bf16 = hidden_states.dtype == torch.bfloat16 or (
-                torch.is_autocast_enabled("cuda") and torch.get_autocast_dtype("cuda") == torch.bfloat16
-            )
-            seq_len = None if torch.compiler.is_compiling() and bf16 else N_q
-            cos, sin = rotary_embedder(hidden_states, position_ids, seq_len=seq_len)
+            if _is_compiling():
+                # BF16 fusion across RoPE changes main's rounding in iterative DDIM sampling.
+                # Keep the exact same Dynamo graph boundary without triggering a GPU-CPU .item() sync.
+                try:
+                    bf16_autocast = (
+                        torch.is_autocast_enabled("cuda")
+                        and torch.get_autocast_dtype("cuda") == torch.bfloat16
+                    )
+                except TypeError:
+                    bf16_autocast = (
+                        torch.is_autocast_enabled()
+                        and torch.get_autocast_gpu_dtype() == torch.bfloat16
+                    )
+                if (hidden_states.dtype == torch.bfloat16 or bf16_autocast) and hasattr(torch, "_dynamo"):
+                    torch._dynamo.graph_break()
+            cos, sin = rotary_embedder(hidden_states, position_ids=None, seq_len=N_q)
             q = (q * cos) + (rotate_half(q) * sin)
             
             if is_self_attention:

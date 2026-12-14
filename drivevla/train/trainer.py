@@ -106,7 +106,12 @@ def _batch_size(features, targets, tokens) -> int:
         return len(tokens)
     for values in (targets, features):
         for key, value in values.items():
-            if key not in ("pixel_values", "image_grid_thw") and torch.is_tensor(value) and value.ndim:
+            if key not in (
+                "pixel_values", "image_grid_thw",
+                "qwen_pixel_values", "qwen_image_grid_thw",
+                "qwen_pixel_values_videos", "qwen_video_grid_thw",
+                "qwen_second_per_grid_ts",
+            ) and torch.is_tensor(value) and value.ndim:
                 return int(value.shape[0])
         for value in values.values():
             if isinstance(value, (list, tuple)):
