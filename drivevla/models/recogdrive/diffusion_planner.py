@@ -56,6 +56,8 @@ class FlowConfig:
     noise_beta_beta: float = 1.0
     noise_s: float = 0.999
     num_timestep_buckets: int = 1000
+    noise_temperature: float = 1.0
+    fp32_ode: bool = False
 
 @dataclass
 class DDPMConfig:
@@ -154,6 +156,7 @@ class ReCogDriveDiffusionPlannerConfig(PretrainedConfig):
 
     sampling_method: Literal['flow', 'ddpm', 'ddim'] = 'ddim'
     num_inference_steps: int = 5
+    num_noise_draws: int = 1
     grpo: bool = False
     vlm_size: str = 'large'
     vlm_hidden_size: Optional[int] = None
@@ -177,6 +180,9 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         super().__init__()
         self.config = config
         validate_training_target(config.training_target)
+        num_draws = getattr(config, "num_noise_draws", 1)
+        if isinstance(num_draws, bool) or not isinstance(num_draws, int) or num_draws < 1:
+            raise ValueError(f"num_noise_draws must be a positive integer, got {num_draws!r}")
         
         self.model = LightningDiT(**config.diffusion_model_cfg)
 
@@ -228,6 +234,9 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
     def init_flow_sampler(self, cfg: FlowConfig):
         """Initializes components required for Flow Matching."""
+        temp = float(getattr(cfg, "noise_temperature", 1.0))
+        if not math.isfinite(temp) or temp < 0.0:
+            raise ValueError(f"flow_cfg.noise_temperature must be finite and >= 0, got {temp!r}")
         self.beta_dist = Beta(cfg.noise_beta_alpha, cfg.noise_beta_beta)
         self.num_timestep_buckets = cfg.num_timestep_buckets
 
@@ -609,6 +618,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         ego_status_features = self.ego_status_encoder(action_input.status_feature)
         
         gt_actions = self.norm_odo(action_input.action)
+        num_draws = getattr(self.config, "num_noise_draws", 1)
+        if isinstance(num_draws, bool) or not isinstance(num_draws, int) or num_draws < 1:
+            raise ValueError(f"num_noise_draws must be a positive integer, got {num_draws!r}")
+        if num_draws > 1:
+            # Reuse the single VLM forward and cross-attention K/V projections across K independent draws.
+            gt_actions = gt_actions.repeat_interleave(num_draws, dim=0)
+            his_traj_features = his_traj_features.repeat_interleave(num_draws, dim=0)
+            ego_status_features = ego_status_features.repeat_interleave(num_draws, dim=0)
 
         if self.config.sampling_method == 'flow':
             noise = torch.randn_like(gt_actions)
@@ -676,19 +693,39 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
         B, D = vl_embeds.shape[0], self.config.action_dim
         device, dtype = vl_embeds.device, vl_embeds.dtype
-        
-        current_actions = init_actions if init_actions is not None else torch.randn(
-            (B, self.config.action_horizon, D), device=device, dtype=dtype
-        )
+
+        if init_actions is not None:
+            current_actions = init_actions
+        elif self.config.sampling_method == 'flow':
+            noise_temp = float(getattr(self.config.flow_cfg, "noise_temperature", 1.0))
+            if not math.isfinite(noise_temp) or noise_temp < 0.0:
+                raise ValueError(f"flow_cfg.noise_temperature must be finite and >= 0, got {noise_temp!r}")
+            if deterministic or noise_temp == 0.0:
+                current_actions = torch.zeros((B, self.config.action_horizon, D), device=device, dtype=dtype)
+            else:
+                current_actions = torch.randn((B, self.config.action_horizon, D), device=device, dtype=dtype)
+                if noise_temp != 1.0:
+                    current_actions = current_actions * noise_temp
+        else:
+            current_actions = torch.randn(
+                (B, self.config.action_horizon, D), device=device, dtype=dtype
+            )
 
         if self.config.sampling_method == 'flow':
             dt = 1.0 / self.config.num_inference_steps
+            fp32_ode = bool(getattr(self.config.flow_cfg, "fp32_ode", False))
+            if fp32_ode:
+                current_actions = current_actions.float()
             for step in range(self.config.num_inference_steps):
                 idx = int(step / self.config.num_inference_steps * self.config.flow_cfg.num_timestep_buckets)
                 t = torch.full((B,), idx, device=device, dtype=torch.long)
-                pred_flow = self.predict_flow(current_actions, t, vl_embeds, history_embeds, ego_embeds,
+                flow_in = current_actions.to(dtype) if fp32_ode else current_actions
+                pred_flow = self.predict_flow(flow_in, t, vl_embeds, history_embeds, ego_embeds,
                                               vl_attention_mask)
-                current_actions = current_actions + dt * pred_flow
+                if fp32_ode:
+                    current_actions = current_actions + dt * pred_flow.float()
+                else:
+                    current_actions = current_actions + dt * pred_flow
 
         elif self.config.sampling_method == 'ddpm':
             timesteps_to_iterate = self.ddpm_inference_timesteps()
@@ -1210,6 +1247,9 @@ def make_recogdrive_config(
     input_embedding_dim: int,
     sampling_method: str = 'ddim',
     num_inference_steps: int = 5,
+    num_noise_draws: int = 1,
+    flow_noise_temperature: float = 1.0,
+    flow_fp32_ode: bool = False,
     grpo: bool = False,
     training_target: str = "waypoint",
     delta_interval_length: float = 0.5,
@@ -1254,6 +1294,11 @@ def make_recogdrive_config(
     }
     diffusion_model_cfg.update(common_params)
 
+    if isinstance(num_noise_draws, bool) or not isinstance(num_noise_draws, int) or num_noise_draws < 1:
+        raise ValueError(f"num_noise_draws must be a positive integer, got {num_noise_draws!r}")
+    if not math.isfinite(float(flow_noise_temperature)) or float(flow_noise_temperature) < 0.0:
+        raise ValueError(f"flow_noise_temperature must be finite and >= 0, got {flow_noise_temperature!r}")
+
     config = ReCogDriveDiffusionPlannerConfig(
         diffusion_model_cfg=diffusion_model_cfg,
         action_dim=action_dim,
@@ -1262,12 +1307,17 @@ def make_recogdrive_config(
         input_embedding_dim=input_embedding_dim,
         sampling_method=sampling_method,
         num_inference_steps=num_inference_steps,
+        num_noise_draws=num_noise_draws,
         grpo=grpo,
         training_target=validate_training_target(training_target),
         delta_interval_length=delta_interval_length,
         vlm_hidden_size=vlm_hidden_size,
         action_norm_min=action_norm_min,
         action_norm_max=action_norm_max,
+        flow_cfg=FlowConfig(
+            noise_temperature=float(flow_noise_temperature),
+            fp32_ode=bool(flow_fp32_ode),
+        ),
     )
     
     return config

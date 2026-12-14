@@ -22,6 +22,9 @@ train_backbone: false
 training_target: 'waypoint'
 flow_noise_level: 0.7
 flow_sde_type: 'sde'
+flow_noise_temperature: 1.0  # Flow inference noise scale (0.0: deterministic zero-noise ODE start)
+flow_fp32_ode: false  # Flow inference: integrate Euler steps in fp32
+num_noise_draws: 1  # IL training: reuse single VLM forward & K/V across K noise draws
 grpo: False
 grpo_num_iterations: 1
 grpo_objective: main  # main: legacy policy loss; ppo: explicit clipped-ratio extension

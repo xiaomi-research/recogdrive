@@ -118,6 +118,9 @@ class ReCogDriveAgent(AbstractAgent):
         vlm_hidden_size: Optional[int] = None,
         flow_noise_level: float = 0.7,
         flow_sde_type: str = "sde",
+        flow_noise_temperature: float = 1.0,
+        flow_fp32_ode: bool = False,
+        num_noise_draws: int = 1,
         grpo_num_iterations: int = 1,
         grpo_objective: str = "main",
         grpo_clip_eps: float = 0.2,
@@ -233,6 +236,11 @@ class ReCogDriveAgent(AbstractAgent):
         self.vlm_hidden_size = vlm_hidden_size
         self.flow_noise_level = flow_noise_level
         self.flow_sde_type = flow_sde_type
+        self.flow_noise_temperature = float(flow_noise_temperature)
+        self.flow_fp32_ode = bool(flow_fp32_ode)
+        if isinstance(num_noise_draws, bool) or not isinstance(num_noise_draws, int) or num_noise_draws < 1:
+            raise ValueError(f"num_noise_draws must be a positive integer, got {num_noise_draws!r}")
+        self.num_noise_draws = num_noise_draws
         self.grpo_num_iterations = max(int(grpo_num_iterations), 1)
         self.grpo_objective = str(grpo_objective).lower()
         if self.grpo_objective not in ("main", "ppo"):
@@ -286,6 +294,9 @@ class ReCogDriveAgent(AbstractAgent):
             grpo=self.grpo,
             input_embedding_dim=embedding_dims[self.dit_type],
             sampling_method=sampling_method,
+            num_noise_draws=self.num_noise_draws,
+            flow_noise_temperature=self.flow_noise_temperature,
+            flow_fp32_ode=self.flow_fp32_ode,
             training_target=self.training_target,
             delta_interval_length=self._trajectory_sampling.interval_length,
             vlm_hidden_size=self.vlm_hidden_size,
