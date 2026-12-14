@@ -69,13 +69,9 @@ Recent studies have explored leveraging the world knowledge and cognitive capabi
 - [Preparation of ReCogDrive environment](docs/Installation.md)
 - [ReCogDrive Training and Evaluation](docs/Train_Eval.md)
 - [Experiment Recipes (Exp1–5 IL/RL, Waymo, PhysicalAI, VQA)](docs/Experiment_Recipes.md)
-- [Refactor recipes, supported paths and validation status](docs/Refactor_Iteration.md)
-- [main compatibility comparison and evidence scope](docs/Main_Compatibility.md)
-- [2026-10-04 repo engineering closeout](docs/Repo_Completion.md)
-- [GPU 验证结果与复跑命令](docs/GPU_Validation.md)
+- [Exp4 Fixed Tiles & Navhard Evaluation](docs/Exp4_Navhard.md)
 - [Waymo 强化训练配方与标签要求](docs/Waymo_RL.md)
 - [闭环模拟器评估编排](docs/Closedloop_Evaluation.md)
-- [原始七项需求、专项验收与源码证据终版](docs/Requirements_Acceptance_Final.md)
 
 ## Unified Training & Evaluation Framework
 
@@ -85,7 +81,7 @@ ReCogDrive provides a unified top-level CLI (`python -m drivevla` / `recogdrive`
 - **Unified Multi-Benchmark Evaluation & Deterministic Sharding (`drivevla/eval/{runner,sharding,navsim,odyssey,closedloop}.py`)**: One evaluator layer serves both in-training hooks (wrapped in `isolated_evaluation_state` so eval never perturbs training RNG) and standalone CLI runs across 12 benchmarks—with lock-free Parquet/JSONL sharding, zero-tolerance coverage merge, deterministic `PYTHONHASHSEED` NAVSIM scoring, and unified `summary.{json,md}` reports.
 - **Fail-Fast Contracts, Operational Safety & Sealed Cache Manifests (`drivevla/contract.py`, `drivevla/cache_io.py`, `drivevla/train/runtime_ops.py`)**: Static startup validation catches horizon, view, `action_norm`, RL reward, and checkpoint mismatches before loading multi-GB VLM weights; `StepWatchdog`, `faulthandler`, DCP pruning (`keep_last_n_resume`), and optional `keep_last_n_epoch_ckpts` harden multi-node training; cache builders atomically seal `manifest.yaml`.
 - **Driving Data Engineering & Sharded LMDB (`drivevla/data/{anti_leakage,camera_rectification,plausibility,local_mirror,lmdb_store}.py`)**: Supports NuRec/AlpaSim clip exclusion, f-theta fisheye & Brown-Conrady pinhole rectification, pure-NumPy physical plausibility filtering, sharded LMDB with embedded JPEG bytes, lazy per-view decoding, Linux `madvise` readahead, and cross-process `flock` NFS→NVMe Copy-on-Read mirroring (`local_cache_dir` / `RECOGDRIVE_LOCAL_CACHE_DIR`).
-- **Lightweight Visualization & 4-Gate Parity Tools (`drivevla/vis/report.py`, `tools/verify.py`)**: Day-0 calibration back-projection sanity checks (`render_calib_check`), headless post-eval Worst-K HTML failure dashboards (`generate_worst_k_html`), optional Rerun `.rrd` export, 4-gate zero-drift verification (`tools/verify.py`), pinned Odyssey / NavSafe-∞ templates under `configs/eval/`, and ablation tracking in [docs/research_logs.md](docs/research_logs.md).
+- **Lightweight Visualization & 4-Gate Parity Tools (`drivevla/vis/report.py`, `tools/verify.py`)**: Day-0 calibration back-projection sanity checks (`render_calib_check`), headless post-eval Worst-K HTML failure dashboards (`generate_worst_k_html`), optional Rerun `.rrd` export, 4-gate zero-drift verification (`tools/verify.py`), and pinned Odyssey / NavSafe-∞ templates under `configs/eval/`.
 
 ### Quick Start
 

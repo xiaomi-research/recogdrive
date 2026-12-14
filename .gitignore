@@ -20,3 +20,6 @@ dist/
 # docker/alpasim build context: AlpaSim checkout and weights
 docker/alpasim/alpasim/
 docker/alpasim/weights/
+
+# local archived internal/research docs — kept locally, never pushed
+.local_docs/

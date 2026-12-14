@@ -1,8 +1,6 @@
 # ReCogDrive Training and Evaluation
 
-For the October 17 Exp1–5 matrix, exact InternVL 3/1 image budgets, Qwen input differences and cognitive VQA ingestion, see [Experiment Recipes](Experiment_Recipes.md).
-
-Functional checks can use generic local VLM weights without driving pretraining. See [the October 25 acceptance report](Framework_Acceptance_20261025.md) for current CPU/GPU/official HUGSIM evidence, exact source versions and the 2027 private matched-loader requirement. Earlier functional-test reports remain historical evidence.
+For the Exp1–5 matrix, exact InternVL 3/1 image budgets, Qwen input differences and cognitive VQA ingestion, see [Experiment Recipes](Experiment_Recipes.md).
 
 ## Unified CLI: Training, Evaluation, Replay & Contracts
 
@@ -37,7 +35,7 @@ python -m drivevla eval \
   - `drivevla/train/runtime_ops.py` adds `faulthandler`, cgroup `available_cpu_count()`, and opt-in `train.step_watchdog_timeout_s`; `drivevla/adapters/__init__.py` provides `isolated_evaluation_state` (zero RNG/mode bleed during in-training eval) and `compute_parameter_dtypes` mixed-precision checkpoint restoration; `train.keep_last_n_resume`, `train.keep_last_n_epoch_ckpts`, and `train.global_batch` remain opt-in (defaults preserve exact legacy behavior).
   - `drivevla/eval/sharding.py` provides lock-free Parquet/JSONL sharded trajectory export and zero-tolerance coverage merging; `drivevla/eval/navsim.py` pins `PYTHONHASHSEED` and records `navsim_coverage.json`; `tools/soup_checkpoints.py` performs architecture-verified Model Soup averaging; `tools/verify.py` consolidates 4-gate zero-drift parity checks.
   - `drivevla/data/local_mirror.py` (cross-process `flock` NFS→NVMe Copy-on-Read), `drivevla/data/plausibility.py` (physical plausibility filter), and `drivevla/vis/report.py` (Day-0 calibration back-projection check, headless Worst-K HTML failure dashboard, and optional Rerun `.rrd` export) extend the existing `data/` and `vis/` packages without adding heavy dependencies.
-  - Both `navsim1.1` and `navsim2.0` `default_training.yaml` inherit shared defaults from `drivevla/config/hydra/drivevla_base.yaml`; version-pinned closed-loop templates live in `configs/eval/{odyssey,navsafe}_template.yaml`, and structured multi-seed ablation records follow [docs/research_logs.md](research_logs.md).
+  - Both `navsim1.1` and `navsim2.0` `default_training.yaml` inherit shared defaults from `drivevla/config/hydra/drivevla_base.yaml`; version-pinned closed-loop templates live in `configs/eval/{odyssey,navsafe}_template.yaml`.
 - **Backward Compatibility**: All existing `scripts/train/*.sh`, `scripts/evaluation/*.sh`, and `scripts/verify/{navsim_eval,closedloop_eval}.py` workflows remain intact (`--training-config` is now optional when `config.yaml` or `code/hydra/config.yaml` exists next to the checkpoint).
 
 ## Stage 1: Vision-Language Models Driving Pretraining
@@ -345,9 +343,3 @@ After training is complete, you can configure the evaluation script and launch e
 bash scripts/evaluation/run_recogdrive_agent_pdm_score_evaluation_2b.sh
 ```
 This will evaluate your trained agent using **PDM scores** on the navtest.
-
-
-
-See [Refactor iteration and VQA/planning training](Refactor_Iteration.md) for the shared implementation, main-compatible defaults, alternating VQA/planning batches, checkpoint guarantees and verification commands.
-
-Current source-bound framework, dataset and simulator acceptance status: [2026-10-23 layered acceptance](Framework_Acceptance_20261023.md).
