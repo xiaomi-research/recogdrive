@@ -68,8 +68,6 @@ Recent studies have explored leveraging the world knowledge and cognitive capabi
 - [Download NAVSIM datasets following official instruction](https://github.com/autonomousvision/navsim/blob/main/docs/install.md)
 - [Preparation of ReCogDrive environment](docs/Installation.md)
 - [ReCogDrive Training and Evaluation](docs/Train_Eval.md)
-- [Experiment Recipes (Exp1–5 IL/RL, Waymo, PhysicalAI, VQA)](docs/Experiment_Recipes.md)
-- [Exp4 Fixed Tiles & Navhard Evaluation](docs/Exp4_Navhard.md)
 - [Waymo 强化训练配方与标签要求](docs/Waymo_RL.md)
 - [闭环模拟器评估编排](docs/Closedloop_Evaluation.md)
 

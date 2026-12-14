@@ -1,7 +1,5 @@
 # ReCogDrive Training and Evaluation
 
-For the Exp1–5 matrix, exact InternVL 3/1 image budgets, Qwen input differences and cognitive VQA ingestion, see [Experiment Recipes](Experiment_Recipes.md).
-
 ## Unified CLI: Training, Evaluation, Replay & Contracts
 
 All training, evaluation, inference, closed-loop serving, and cache-building workflows can be launched through the unified top-level CLI (`python -m drivevla` or the installed `recogdrive` entrypoint) without duplicating shell arguments:
