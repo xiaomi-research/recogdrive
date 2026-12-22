@@ -93,6 +93,7 @@ class GRPOConfig:
     bc_coeff: float = 0.1
     anchor_coef: float = 0.0
     anchor_axis_weights: List[float] = field(default_factory=lambda: [0.2, 1.0, 1.0])
+    anchor_smooth_coef: float = 0.0
     shared_init_noise: bool = False
     tie_threshold: float = 0.0
     sample_time: int = 8
@@ -116,6 +117,8 @@ class GRPOConfig:
             raise ValueError("GRPO objective 'main' matches the historical loss only with kl_coef=0; use 'ppo' for KL.")
         if not math.isfinite(float(self.anchor_coef)) or float(self.anchor_coef) < 0.0:
             raise ValueError(f"GRPO anchor_coef must be finite and >= 0, got {self.anchor_coef!r}")
+        if not math.isfinite(float(self.anchor_smooth_coef)) or float(self.anchor_smooth_coef) < 0.0:
+            raise ValueError(f"GRPO anchor_smooth_coef must be finite and >= 0, got {self.anchor_smooth_coef!r}")
         weights = list(self.anchor_axis_weights)
         if not weights or any(not math.isfinite(float(w)) or float(w) < 0.0 for w in weights) or sum(float(w) for w in weights) <= 0.0:
             raise ValueError(f"GRPO anchor_axis_weights must be non-negative finite numbers with positive sum, got {self.anchor_axis_weights!r}")
@@ -353,6 +356,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         self.bc_coeff = float(cfg.bc_coeff)
         self.anchor_coef = float(cfg.anchor_coef)
         self.anchor_axis_weights = [float(w) for w in cfg.anchor_axis_weights]
+        self.anchor_smooth_coef = float(cfg.anchor_smooth_coef)
         if self.anchor_coef > 0 and len(self.anchor_axis_weights) != self.config.action_dim:
             raise ValueError(
                 f"anchor_axis_weights length ({len(self.anchor_axis_weights)}) must match action_dim ({self.config.action_dim})"
@@ -1286,9 +1290,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             axis_weights = getattr(self, "anchor_axis_weights", [0.2, 1.0, 1.0])
             axis_w = pred_means.new_tensor(axis_weights, dtype=torch.float32)
             axis_w = (axis_w / axis_w.sum()).view(1, 1, 1, -1)
-            anchor_loss = (
-                (pred_means.float() - rollout.ref_means.float()).pow(2) * axis_w
-            ).sum(dim=-1).mean().to(total_loss.dtype)
+            delta_mean = pred_means.float() - rollout.ref_means.float()
+            anchor_val = (delta_mean.pow(2) * axis_w).sum(dim=-1).mean()
+            smooth_coef = float(getattr(self, "anchor_smooth_coef", 0.0))
+            if smooth_coef > 0.0 and delta_mean.shape[-2] >= 2:
+                delta_full = torch.cat([torch.zeros_like(delta_mean[:, :, :1, :]), delta_mean], dim=-2)
+                d2 = delta_full[:, :, 2:, :] - 2.0 * delta_full[:, :, 1:-1, :] + delta_full[:, :, :-2, :]
+                anchor_val = anchor_val + smooth_coef * d2.pow(2).mean()
+            anchor_loss = anchor_val.to(total_loss.dtype)
             total_loss = total_loss + anchor_coef * anchor_loss
 
         untied_frac = rollout.untied_frac if rollout.untied_frac is not None else log_probs.new_ones(())

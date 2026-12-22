@@ -143,6 +143,38 @@ def test_anchor_axis_weights_asymmetry(sampling_method: str):
     assert loss_y / loss_x == pytest.approx(5.0, rel=1e-5)
 
 
+@pytest.mark.parametrize("sampling_method", ["ddim", "flow"])
+def test_anchor_smooth_zero_on_linear_speedup_and_positive_on_sawtooth(sampling_method: str):
+    """Second-difference smoothness anchor must NOT penalize smooth constant-speed speedup,
+    while strongly penalizing longitudinal sawtooth / final-waypoint reversal kinks."""
+    torch.manual_seed(11)
+    planner = _tiny_planner(
+        sampling_method,
+        bc_coeff=0.0,
+        anchor_coef=1.0,
+        anchor_axis_weights=[0.0, 1.0, 1.0],
+        anchor_smooth_coef=10.0,
+    )
+    planner.reward_fn = lambda trajs, tokens: torch.linspace(0.1, 0.9, trajs.shape[0])
+    vl, action_input = _dummy_inputs(batch=1)
+    rollout = planner.collect_grpo_rollout(vl, action_input, ["s0"])
+    base_ref = rollout.ref_means.clone()
+
+    # Smooth linear speedup along x: delta_x(h) = 0.1 * (h + 1) -> d2 == 0 everywhere!
+    lin_x = torch.arange(1, 9, dtype=torch.float32).view(1, 1, 8, 1) * 0.1
+    shift_lin = torch.cat([lin_x, torch.zeros_like(lin_x), torch.zeros_like(lin_x)], dim=-1)
+    rollout.ref_means = base_ref - shift_lin
+    loss_linear = planner.grpo_loss_from_rollout(rollout)["anchor_loss"].item()
+    assert loss_linear == pytest.approx(0.0, abs=1e-6)
+
+    # Sawtooth kink on final waypoint (reversal hack): d2 > 0!
+    saw = torch.zeros(1, 1, 8, 3)
+    saw[0, 0, -1, 0] = -0.5
+    rollout.ref_means = base_ref - saw
+    loss_saw = planner.grpo_loss_from_rollout(rollout)["anchor_loss"].item()
+    assert loss_saw > 0.1
+
+
 @pytest.mark.parametrize("sampling_method", ["ddim", "ddpm", "flow"])
 def test_eval_deterministic_reproducible_across_calls_and_batch_sizes(sampling_method: str):
     torch.manual_seed(123)

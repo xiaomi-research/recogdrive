@@ -172,6 +172,7 @@ class ReCogDriveAgent(AbstractAgent):
         grpo_reverse_gate: bool = False,
         grpo_anchor_coef: float = 0.0,
         grpo_anchor_axis_weights: Optional[Sequence[float]] = None,
+        grpo_anchor_smooth_coef: float = 0.0,
         grpo_shared_init_noise: bool = False,
         grpo_tie_threshold: float = 0.0,
         eval_deterministic: bool = False,
@@ -281,6 +282,7 @@ class ReCogDriveAgent(AbstractAgent):
         self.grpo_anchor_axis_weights = (
             [0.2, 1.0, 1.0] if grpo_anchor_axis_weights is None else [float(w) for w in grpo_anchor_axis_weights]
         )
+        self.grpo_anchor_smooth_coef = float(grpo_anchor_smooth_coef)
         if type(grpo_shared_init_noise) is not bool:
             raise ValueError("grpo_shared_init_noise must be a boolean")
         self.grpo_shared_init_noise = grpo_shared_init_noise
@@ -355,6 +357,7 @@ class ReCogDriveAgent(AbstractAgent):
             cfg.grpo_cfg.bc_coeff = self.grpo_bc_coeff
             cfg.grpo_cfg.anchor_coef = self.grpo_anchor_coef
             cfg.grpo_cfg.anchor_axis_weights = list(self.grpo_anchor_axis_weights)
+            cfg.grpo_cfg.anchor_smooth_coef = self.grpo_anchor_smooth_coef
             cfg.grpo_cfg.shared_init_noise = self.grpo_shared_init_noise
             cfg.grpo_cfg.tie_threshold = self.grpo_tie_threshold
             cfg.grpo_cfg.sample_time = self.grpo_sample_time
