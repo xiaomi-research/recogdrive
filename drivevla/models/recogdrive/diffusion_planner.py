@@ -91,6 +91,10 @@ class GRPOConfig:
     clip_eps: float = 0.2
     kl_coef: float = 0.0
     bc_coeff: float = 0.1
+    anchor_coef: float = 0.0
+    anchor_axis_weights: List[float] = field(default_factory=lambda: [0.2, 1.0, 1.0])
+    shared_init_noise: bool = False
+    tie_threshold: float = 0.0
     sample_time: int = 8
 
     reference_policy_checkpoint: str = "/path/to/IL_Model.ckpt"
@@ -110,6 +114,15 @@ class GRPOConfig:
             raise ValueError("GRPO objective 'main' requires num_iterations=1; use 'ppo' for rollout reuse.")
         if self.objective == "main" and float(self.kl_coef) != 0:
             raise ValueError("GRPO objective 'main' matches the historical loss only with kl_coef=0; use 'ppo' for KL.")
+        if not math.isfinite(float(self.anchor_coef)) or float(self.anchor_coef) < 0.0:
+            raise ValueError(f"GRPO anchor_coef must be finite and >= 0, got {self.anchor_coef!r}")
+        weights = list(self.anchor_axis_weights)
+        if not weights or any(not math.isfinite(float(w)) or float(w) < 0.0 for w in weights) or sum(float(w) for w in weights) <= 0.0:
+            raise ValueError(f"GRPO anchor_axis_weights must be non-negative finite numbers with positive sum, got {self.anchor_axis_weights!r}")
+        if not math.isfinite(float(self.tie_threshold)) or float(self.tie_threshold) < 0.0:
+            raise ValueError(f"GRPO tie_threshold must be finite and >= 0, got {self.tie_threshold!r}")
+        if type(self.shared_init_noise) is not bool:
+            raise ValueError(f"GRPO shared_init_noise must be a boolean, got {self.shared_init_noise!r}")
 
 
 @dataclass
@@ -128,6 +141,8 @@ class GRPORollout:
     ref_logprobs: Optional[torch.Tensor]
     reward_mean: torch.Tensor
     vl_attention_mask: Optional[torch.Tensor] = None  # One row per scene, shared by its trajectories and steps.
+    ref_means: Optional[torch.Tensor] = None
+    untied_frac: Optional[torch.Tensor] = None
 
 
 def clipped_pg_loss(
@@ -336,6 +351,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         self.clip_eps = float(cfg.clip_eps)
         self.kl_coef = float(cfg.kl_coef)
         self.bc_coeff = float(cfg.bc_coeff)
+        self.anchor_coef = float(cfg.anchor_coef)
+        self.anchor_axis_weights = [float(w) for w in cfg.anchor_axis_weights]
+        if self.anchor_coef > 0 and len(self.anchor_axis_weights) != self.config.action_dim:
+            raise ValueError(
+                f"anchor_axis_weights length ({len(self.anchor_axis_weights)}) must match action_dim ({self.config.action_dim})"
+            )
+        self.shared_init_noise = bool(cfg.shared_init_noise)
+        self.tie_threshold = float(cfg.tie_threshold)
         self.sample_time = int(cfg.sample_time)
         # (trajectories (N, T, 3), scene tokens) -> rewards (N,); set by the benchmark adapter.
         self.reward_fn: Optional[Callable[[torch.Tensor, List[str]], torch.Tensor]] = None
@@ -754,9 +777,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                 if noise_temp != 1.0:
                     current_actions = current_actions * noise_temp
         else:
-            current_actions = torch.randn(
-                (B, self.config.action_horizon, D), device=device, dtype=dtype
-            )
+            if deterministic:
+                gen = torch.Generator(device="cpu").manual_seed(0)
+                base_noise = torch.randn((1, self.config.action_horizon, D), generator=gen, dtype=torch.float32)
+                current_actions = base_noise.to(device=device, dtype=dtype).expand(B, -1, -1).clone()
+            else:
+                current_actions = torch.randn(
+                    (B, self.config.action_horizon, D), device=device, dtype=dtype
+                )
 
         if self.config.sampling_method == 'flow':
             dt = 1.0 / self.config.num_inference_steps
@@ -790,7 +818,7 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
                 std = std.to(dtype)
 
-                if t_int == 0:
+                if deterministic or t_int == 0:
                     std.zero_()
                 else:
                     std = torch.clamp(std, min=1e-3)
@@ -849,6 +877,8 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         deterministic: bool = False,
         return_log_probs: bool = False,
         vl_attention_mask: Optional[torch.Tensor] = None,
+        group_size: int = 1,
+        shared_init_noise: bool = False,
     ):
         """
         Generates the full denoising chain and the final trajectory.
@@ -882,9 +912,17 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         )
         prepared_vl = self._prepare_vl_context(vl_features, B, vl_attention_mask, precompute_kv=True)
 
-        current_actions = init_actions if init_actions is not None else torch.randn(
-            (B, self.config.action_horizon, D), device=device, dtype=dtype
-        )
+        if init_actions is not None:
+            current_actions = init_actions
+        elif shared_init_noise and group_size > 1:
+            if B % group_size != 0:
+                raise ValueError(f"Batch size {B} must be divisible by group_size {group_size} when shared_init_noise=True")
+            base_noise = torch.randn((B // group_size, self.config.action_horizon, D), device=device, dtype=dtype)
+            current_actions = base_noise.repeat_interleave(group_size, dim=0)
+        else:
+            current_actions = torch.randn(
+                (B, self.config.action_horizon, D), device=device, dtype=dtype
+            )
         denoising_chain = [current_actions.clone()]
         log_probs = []
 
@@ -983,7 +1021,8 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         chains: torch.Tensor,
         deterministic: bool = False,
         vl_attention_mask: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+        return_mean: bool = False,
+    ):
         """Calculates the log probability of a full denoising chain."""
         B, K1, H, D = chains.shape
         num_denoising_steps = K1 - 1
@@ -1031,14 +1070,17 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                 batched_conditioning['ego_status_features'],
                 vl_attention_mask,
             )
-            _, log_prob, _, _ = self.flow_sde_step_with_logprob(
+            _, log_prob, prev_mean, _ = self.flow_sde_step_with_logprob(
                 x_t,
                 pred_flow,
                 t_cont,
                 next_t_cont,
                 next_sample=x_t_minus_1,
             )
-            return log_prob.view(B, num_denoising_steps)
+            log_prob = log_prob.view(B, num_denoising_steps)
+            if return_mean:
+                return log_prob, prev_mean.view(B, num_denoising_steps, H, D)
+            return log_prob
 
         if self.config.sampling_method == 'ddim':
             t_single = self.ddim_t[-num_denoising_steps:]
@@ -1068,7 +1110,8 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         std = torch.exp(0.5 * logvar).clamp(min=self.min_logprob_denoising_std)
         dist = Normal(mean, std, validate_args=False)  # validation reads the GPU (a host sync per call)
         log_prob = dist.log_prob(x_t_minus_1)
-        
+        if return_mean:
+            return log_prob, mean.view(B, num_denoising_steps, H, D)
         return log_prob
 
     def flat_step_logprob(self, log_probs: torch.Tensor) -> torch.Tensor:
@@ -1094,9 +1137,14 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         vl_attention_mask = getattr(action_input, "vl_attention_mask", None)
         mask_args = {"vl_attention_mask": vl_attention_mask} if vl_attention_mask is not None else {}
 
+        sample_kwargs = dict(mask_args)
+        if getattr(self, "shared_init_noise", False):
+            sample_kwargs["group_size"] = G
+            sample_kwargs["shared_init_noise"] = True
+
         with torch.no_grad():
             sampled = self.sample_chain(
-                vl_features, his_rep, status_rep, deterministic=False, return_log_probs=True, **mask_args
+                vl_features, his_rep, status_rep, deterministic=False, return_log_probs=True, **sample_kwargs
             )
             if len(sampled) == 3 and sampled[2] is not None:
                 chains, trajs, raw_old_logprobs = sampled
@@ -1114,8 +1162,20 @@ class ReCogDriveDiffusionPlanner(nn.Module):
 
         rewards_matrix = rewards.view(B, G).float()
         mean_r = rewards_matrix.mean(dim=1, keepdim=True)
-        std_r = rewards_matrix.std(dim=1, keepdim=True) + 1e-8
-        advantages = ((rewards_matrix - mean_r) / std_r).view(-1).detach()
+        raw_std = rewards_matrix.std(dim=1, keepdim=True)
+        tie_threshold = float(getattr(self, "tie_threshold", 0.0))
+        if tie_threshold > 0.0:
+            untied = raw_std > tie_threshold
+            advantages_matrix = torch.where(
+                untied,
+                (rewards_matrix - mean_r) / (raw_std + tie_threshold),
+                torch.zeros_like(rewards_matrix),
+            )
+            untied_frac = untied.float().mean().detach()
+        else:
+            advantages_matrix = (rewards_matrix - mean_r) / (raw_std + 1e-8)
+            untied_frac = rewards_matrix.new_ones(())
+        advantages = advantages_matrix.view(-1).detach()
         adv_min = torch.quantile(advantages, self.clip_advantage_lower_quantile)
         adv_max = torch.quantile(advantages, self.clip_advantage_upper_quantile)
         advantages = advantages.clamp(min=adv_min, max=adv_max).to(rewards.dtype)
@@ -1132,12 +1192,21 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                     vl_features, action_input.his_traj, action_input.status_feature, deterministic=False, **mask_args
                 )
 
+        anchor_coef = float(getattr(self, "anchor_coef", 0.0))
         ref_logprobs = None
-        if self.kl_coef > 0:
+        ref_means = None
+        if self.kl_coef > 0 or anchor_coef > 0:
             with torch.no_grad():
-                ref_logprobs = self.flat_step_logprob(
-                    self.ref_policy.get_logprobs(vl_features, his_rep, status_rep, chains, deterministic=False, **mask_args)
-                )
+                if anchor_coef > 0:
+                    raw_ref_lp, ref_means = self.ref_policy.get_logprobs(
+                        vl_features, his_rep, status_rep, chains, deterministic=False, return_mean=True, **mask_args
+                    )
+                else:
+                    raw_ref_lp = self.ref_policy.get_logprobs(
+                        vl_features, his_rep, status_rep, chains, deterministic=False, **mask_args
+                    )
+                if self.kl_coef > 0:
+                    ref_logprobs = self.flat_step_logprob(raw_ref_lp)
 
         return GRPORollout(
             his_rep=his_rep.detach(),
@@ -1152,6 +1221,8 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             ref_logprobs=ref_logprobs.detach() if ref_logprobs is not None else None,
             reward_mean=rewards.mean().detach(),
             vl_attention_mask=vl_attention_mask,
+            ref_means=ref_means.detach() if ref_means is not None else None,
+            untied_frac=untied_frac,
         )
 
     def grpo_loss_from_rollout(
@@ -1163,11 +1234,20 @@ class ReCogDriveDiffusionPlanner(nn.Module):
         """One inner update on a cached rollout; optionally use this update's live VLM features."""
         policy_vl = rollout.vl if vl_features is None else vl_features
         mask_args = {"vl_attention_mask": rollout.vl_attention_mask} if rollout.vl_attention_mask is not None else {}
-        log_probs = self.flat_step_logprob(
-            self.get_logprobs(
-                policy_vl, rollout.his_rep, rollout.status_rep, rollout.chains, deterministic=False, **mask_args
+        anchor_coef = float(getattr(self, "anchor_coef", 0.0))
+        want_mean = anchor_coef > 0 and rollout.ref_means is not None
+        if want_mean:
+            raw_log_probs, pred_means = self.get_logprobs(
+                policy_vl, rollout.his_rep, rollout.status_rep, rollout.chains,
+                deterministic=False, return_mean=True, **mask_args,
             )
-        )
+        else:
+            raw_log_probs = self.get_logprobs(
+                policy_vl, rollout.his_rep, rollout.status_rep, rollout.chains,
+                deterministic=False, **mask_args,
+            )
+            pred_means = None
+        log_probs = self.flat_step_logprob(raw_log_probs)
         if self.grpo_objective == "main":
             policy_loss = -(log_probs * rollout.adv_weighted).mean()
             ratio = (log_probs.detach() - rollout.old_logprobs).exp()
@@ -1201,6 +1281,17 @@ class ReCogDriveDiffusionPlanner(nn.Module):
             kl_loss = (log_ratio_ref.exp() - log_ratio_ref - 1).mean()
             total_loss = total_loss + self.kl_coef * kl_loss
 
+        anchor_loss = log_probs.new_zeros(())
+        if want_mean:
+            axis_weights = getattr(self, "anchor_axis_weights", [0.2, 1.0, 1.0])
+            axis_w = pred_means.new_tensor(axis_weights, dtype=torch.float32)
+            axis_w = (axis_w / axis_w.sum()).view(1, 1, 1, -1)
+            anchor_loss = (
+                (pred_means.float() - rollout.ref_means.float()).pow(2) * axis_w
+            ).sum(dim=-1).mean().to(total_loss.dtype)
+            total_loss = total_loss + anchor_coef * anchor_loss
+
+        untied_frac = rollout.untied_frac if rollout.untied_frac is not None else log_probs.new_ones(())
         return BatchFeature(
             data={
                 "loss": total_loss,
@@ -1208,6 +1299,8 @@ class ReCogDriveDiffusionPlanner(nn.Module):
                 "policy_loss": policy_loss,
                 "bc_loss": bc_loss,
                 "kl_loss": kl_loss,
+                "anchor_loss": anchor_loss,
+                "untied_frac": untied_frac,
                 "clip_frac": clip_frac.detach(),
                 "ratio_mean": ratio.detach().mean(),
             }

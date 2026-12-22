@@ -41,7 +41,7 @@ from drivevla.train.runtime_ops import StepWatchdog, enable_fault_diagnostics
 
 logger = logging.getLogger("drivevla.train")
 
-EXTRA_METRICS = ("reward", "policy_loss", "bc_loss", "clip_frac", "ratio_mean")
+EXTRA_METRICS = ("reward", "policy_loss", "bc_loss", "anchor_loss", "untied_frac", "clip_frac", "ratio_mean")
 VLM_PREFIX = "backbone.model."
 ADAPTER_MARK = ".lora_"  # peft adapter parameter names
 EMA_SUFFIX = "-EMA"

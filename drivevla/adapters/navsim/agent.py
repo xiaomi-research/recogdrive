@@ -170,6 +170,11 @@ class ReCogDriveAgent(AbstractAgent):
         *,
         grpo_waymo_dev_rfs: bool = False,
         grpo_reverse_gate: bool = False,
+        grpo_anchor_coef: float = 0.0,
+        grpo_anchor_axis_weights: Optional[Sequence[float]] = None,
+        grpo_shared_init_noise: bool = False,
+        grpo_tie_threshold: float = 0.0,
+        eval_deterministic: bool = False,
         qwen_image_short_sides: Optional[Sequence[Optional[int]]] = None,
         qwen_max_input_tokens: Optional[int] = None,
     ):
@@ -272,6 +277,17 @@ class ReCogDriveAgent(AbstractAgent):
         self.grpo_clip_eps = float(grpo_clip_eps)
         self.grpo_kl_coef = float(grpo_kl_coef)
         self.grpo_bc_coeff = float(grpo_bc_coeff)
+        self.grpo_anchor_coef = float(grpo_anchor_coef)
+        self.grpo_anchor_axis_weights = (
+            [0.2, 1.0, 1.0] if grpo_anchor_axis_weights is None else [float(w) for w in grpo_anchor_axis_weights]
+        )
+        if type(grpo_shared_init_noise) is not bool:
+            raise ValueError("grpo_shared_init_noise must be a boolean")
+        self.grpo_shared_init_noise = grpo_shared_init_noise
+        self.grpo_tie_threshold = float(grpo_tie_threshold)
+        if type(eval_deterministic) is not bool:
+            raise ValueError("eval_deterministic must be a boolean")
+        self.eval_deterministic = eval_deterministic
         self.grpo_sample_time = int(grpo_sample_time)
         self.optimizer_type = str(optimizer_type or "adamw").lower()
         if self.optimizer_type not in ("adamw", "muon"):
@@ -337,6 +353,10 @@ class ReCogDriveAgent(AbstractAgent):
             cfg.grpo_cfg.clip_eps = self.grpo_clip_eps
             cfg.grpo_cfg.kl_coef = self.grpo_kl_coef
             cfg.grpo_cfg.bc_coeff = self.grpo_bc_coeff
+            cfg.grpo_cfg.anchor_coef = self.grpo_anchor_coef
+            cfg.grpo_cfg.anchor_axis_weights = list(self.grpo_anchor_axis_weights)
+            cfg.grpo_cfg.shared_init_noise = self.grpo_shared_init_noise
+            cfg.grpo_cfg.tie_threshold = self.grpo_tie_threshold
             cfg.grpo_cfg.sample_time = self.grpo_sample_time
             
         self.action_head = ReCogDriveDiffusionPlanner(cfg).to(device)
@@ -648,7 +668,9 @@ class ReCogDriveAgent(AbstractAgent):
         if vl_attention_mask is not None:
             action_inputs["vl_attention_mask"] = vl_attention_mask
         if not self.training:
-            return self.action_head.get_action(last_hidden_state, action_inputs)
+            return self.action_head.get_action(
+                last_hidden_state, action_inputs, deterministic=self.eval_deterministic
+            )
 
         action_inputs["action"] = targets["trajectory"].to(model_dtype)
         if not self.grpo:

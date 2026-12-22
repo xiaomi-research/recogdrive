@@ -85,6 +85,7 @@ ALLOWED_EVAL_AGENT_OVERRIDES = frozenset({
     "flow_sde_type",
     "flow_noise_temperature",
     "flow_fp32_ode",
+    "eval_deterministic",
     "metric_cache_path",
 })
 
